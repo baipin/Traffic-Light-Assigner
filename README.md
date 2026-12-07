@@ -15,12 +15,14 @@ Implemented:
 - `Data\AssignmentStore.cs`: sidecar JSON storage in the user data folder, one file per city. Nothing is written into the save.
 - `Localization\`: English, Simplified Chinese, and Traditional Chinese string tables.
 
-Not yet verified in game:
-- Phase numbering: the phase index is assumed to equal the game's `m_CurrentSignalGroup` value.
-- Prop light control (confirmed from the game's IL): `Game.Simulation.TrafficLightSystem.UpdateTrafficLightsJob` calls `UpdateTrafficLightObjects`, which runs `UpdateTrafficLightState` on each prop every frame and writes `TrafficLight.m_State`. So `ApplyState` (which writes `m_State` directly) is overwritten.
-  - Bit *n* in a mask stands for signal group *n*. The intersection's current and next groups become masks.
-  - The prop's `m_GroupMask0` / `m_GroupMask1` select which groups it reflects. `m_State` packs two `TrafficLightState` nibbles: the low nibble is used when mask 0 matches the current group, and the high nibble when mask 1 matches.
-  - Planned fix: set the prop's masks to `1 << phase` and set the nibbles so the active group shows Green and the other shows Red. The exact nibble values for Yellow/Flashing still need decoding (the nibble constants in `UpdateTrafficLightState` are not fully mapped).
+Prop light control (decoded from the game's IL with an interpreter run on `UpdateTrafficLightState`):
+- The game recomputes each prop's `TrafficLight.m_State` every frame, so the mod never writes `m_State`.
+- Signal groups are 1-based (`m_CurrentSignalGroup` 0 means none). Mask bit n stands for group n+1, so a phase index p maps to bit p.
+- `m_GroupMask0` controls the low nibble and `m_GroupMask1` the high nibble. The mod sets both to `1 << phaseIndex`.
+- Nibbles are `TrafficLightState` lamp bits (Red=1, Yellow=2, Green=4, Flashing=8). For an active group in Ongoing/Extending/Extended the result is Green. In Beginning, the next group shows Red+Yellow (3). Other cases show Red, or Flashing red (9) when the flag bit is set.
+
+Still not verified in game:
+- Whether the prop must be a sub-object of the intersection for the game to drive it. The mod only maps by position, so a prop that isn't a sub-object will not update.
 - Hit detection for intersections and props in the tool.
 
 ## API names

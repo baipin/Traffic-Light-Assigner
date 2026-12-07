@@ -88,45 +88,27 @@ namespace TrafficLightAssigner.Systems
         }
 
         /// <summary>
-        /// Names verified from Game.dll metadata:
-        ///   Game.Net.TrafficLights { m_State: Game.Net.TrafficLightState, m_CurrentSignalGroup: byte, m_NextSignalGroup: byte }
-        ///   Game.Objects.TrafficLight { m_State: Game.Objects.TrafficLightState (Red/Yellow/Green/...), m_GroupMask0/1: ushort }
-        /// Assumption to verify in game: phaseIndex equals the signal group index as m_CurrentSignalGroup uses it.
+        /// The game drives a prop's light state itself every frame (UpdateTrafficLightState),
+        /// from the prop's group masks and the intersection's signal groups. Signal groups are
+        /// 1-based and mask bit n stands for group n+1, so phase index p maps to bit p.
+        /// This method only sets the masks; it never writes TrafficLight.m_State.
+        /// Both masks are set to the same group so both light nibbles show the same phase.
         /// </summary>
         private void ApplyState(int index)
         {
             var assignment = AssignmentStore.All[index];
-            Entity node = _nodes[index];
             Entity prop = _props[index];
 
-            if (!EntityManager.HasComponent<Game.Net.TrafficLights>(node)) return;
+            if (assignment.phaseIndex < 0 || assignment.phaseIndex >= 16) return;
             if (!EntityManager.HasComponent<Game.Objects.TrafficLight>(prop)) return;
 
-            var signals = EntityManager.GetComponentData<Game.Net.TrafficLights>(node);
+            ushort mask = (ushort)(1 << assignment.phaseIndex);
             var light = EntityManager.GetComponentData<Game.Objects.TrafficLight>(prop);
+            if (light.m_GroupMask0 == mask && light.m_GroupMask1 == mask) return;
 
-            bool phaseActive = signals.m_CurrentSignalGroup == assignment.phaseIndex;
-
-            Game.Objects.TrafficLightState desired;
-            if (!phaseActive)
-            {
-                desired = Game.Objects.TrafficLightState.Red;
-            }
-            else if (signals.m_State == Game.Net.TrafficLightState.Ending ||
-                     signals.m_State == Game.Net.TrafficLightState.Changing)
-            {
-                desired = Game.Objects.TrafficLightState.Yellow;
-            }
-            else
-            {
-                desired = Game.Objects.TrafficLightState.Green;
-            }
-
-            if (light.m_State != desired)
-            {
-                light.m_State = desired;
-                EntityManager.SetComponentData(prop, light);
-            }
+            light.m_GroupMask0 = mask;
+            light.m_GroupMask1 = mask;
+            EntityManager.SetComponentData(prop, light);
         }
     }
 }
