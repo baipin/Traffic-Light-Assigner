@@ -17,7 +17,7 @@ Implemented:
 
 Not yet verified in game:
 - Phase numbering: the phase index is assumed to equal the game's `m_CurrentSignalGroup` value.
-- Whether the game overwrites the prop's `TrafficLight.m_State` each frame.
+- Whether the game overwrites the prop's `TrafficLight.m_State` each frame. Metadata shows `Game.Simulation.TrafficLightSystem` has `UpdateTrafficLightState`, and its job `UpdateTrafficLightsJob` has `UpdateTrafficLightObjects`. This suggests the game sets prop light states itself, so `ApplyState` may be overwritten. The likely intended mechanism is the prop's `m_GroupMask0`/`m_GroupMask1` (which signal groups the prop reflects), not writing `m_State`. Next step: inspect `UpdateTrafficLightObjects` in a decompiler (ILSpy) to confirm, then change `ApplyState` accordingly.
 - Hit detection for intersections and props in the tool.
 
 ## API names
