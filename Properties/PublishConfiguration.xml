@@ -1,0 +1,54 @@
+<Publish>
+	<!--Id must be set in order to update existed mod. Leave empty for the first publish; fill it in from the Paradox Mods page afterwards-->
+	<ModId Value="" />
+	<!--Name of the mod to display to players-->
+	<DisplayName Value="Traffic Light Assigner (Beta)" />
+	<!--Short description of the mod-->
+	<ShortDescription Value="BETA: assign any signal phase of an intersection to a traffic light prop. Supports English, Simplified and Traditional Chinese." />
+	<!--Long description of the mod. Single line or multi line. Supports minimal markdown subset-->
+	<LongDescription>
+**BETA VERSION.** This mod is in testing. Expect bugs, and back up your saves before use.
+
+Traffic Light Assigner lets you choose one signal phase of an intersection and assign it to a traffic light prop, so the prop shows the matching green, yellow, and red states.
+
+*   Works with the game's built-in traffic light props and with custom traffic light models.
+*   Assignments are stored in a separate file owned by the mod. Removing the mod does not affect your save.
+*   Available in English, Simplified Chinese, and Traditional Chinese.
+
+How to use: activate the tool from the panel, click an intersection to select it, right-click to cycle through its phases, then click a traffic light prop to assign the selected phase.
+
+AI Use: This mod is mostly designed with AI but I did detailed test and will keep update the mod and I am responsible for this mod.
+
+繁體中文：  
+**測試版本 (BETA)。** 本模組尚在測試階段，可能會出現Bug，使用前請務必備份您的存檔。
+
+「紅綠燈指派器」（Traffic Light Assigner）讓您可以選取路口的特定號誌時相，並將其指派給紅綠燈物件；如此一來，該物件（Prop）便會顯示對應的綠燈、黃燈與紅燈狀態。
+
+*   支援遊戲內建的紅綠燈物件，以及自訂的紅綠燈模型。
+*   指派設定會儲存在模組專屬的獨立檔案中，移除本模組不會影響您的存檔。
+*   支援英文、簡體中文與繁體中文。
+
+使用方式：從面板啟動工具，點擊路口以進行選取；接著按滑鼠右鍵切換不同的號誌時相，最後點擊紅綠燈物件，即可將選定的時相指派給該物件。
+
+AI 輔助製作：此模組主要透過 AI 輔助設計，但我已進行詳細測試，並會持續更新；我將對此模組完全負責。
+	</LongDescription>
+	<!--Thumbnail-->
+	<Thumbnail Value="Properties/Thumbnail.png" />
+	<!--Screenshot, can be set multiple times-->
+	<Screenshot Value="" />
+	<!--Tag, can be set multiple times-->
+	<Tag Value="Code Mod" />
+	<Tag Value="Roads" />
+	<!--Link to the forum post where the mod can be discussed-->
+	<ForumLink Value="" />
+	<!--Version of the mod-->
+	<ModVersion Value="0.1.0" />
+	<!--Recommended version of the base game to use the mod-->
+	<GameVersion Value="1.7.*" />
+	<!--Dependency for the mod, can be set multiple times-->
+	<Dependency Id="" />
+	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
+	<ChangeLog Value="0.1.0 (beta): first public test build." />
+	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "twitter", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme", "bluesky"-->
+	<ExternalLink Type="" Url="" />
+</Publish>

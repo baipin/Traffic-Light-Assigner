@@ -1,0 +1,22 @@
+# Build output
+bin/
+obj/
+**/Temp/
+
+# UI build
+ui/node_modules/
+ui/build/
+
+# Toolchain copies (provided by the game's modding toolchain)
+Properties/Mod.props
+Properties/Mod.targets
+
+# Editor / OS
+.vs/
+*.user
+.DS_Store
+Thumbs.db
+
+# Unity / Visual Studio generated
+Library/
+Temp/
