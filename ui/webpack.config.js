@@ -5,11 +5,10 @@ const { CSSPresencePlugin } = require("./tools/css-presence");
 const TerserPlugin = require("terser-webpack-plugin");
 const gray = (text) => `\x1b[90m${text}\x1b[0m`;
 
-const CSII_USERDATAPATH =
-  process.env.CSII_USERDATAPATH ||
-  "C:\\Users\\baipi\\AppData\\LocalLow\\Colossal Order\\Cities Skylines II";
-
-const OUTPUT_DIR = `${CSII_USERDATAPATH}\\Mods\\${MOD.id}`;
+const OUTPUT_DIR = process.env.TLA_UI_OUTPUT
+  || (process.env.CSII_USERDATAPATH
+    ? path.join(process.env.CSII_USERDATAPATH, "Mods", MOD.id)
+    : path.join(__dirname, "build"));
 
 const banner = `
  * Cities: Skylines II UI Module
@@ -109,7 +108,7 @@ module.exports = {
       apply(compiler) {
         let runCount = 0;
         compiler.hooks.done.tap("AfterDonePlugin", (stats) => {
-          console.log(stats.toString({ colors: true }));
+          console.log(stats.toString({ preset: "errors-warnings", colors: true }));
           console.log(`\n🔨 ${!runCount++ ? "Built" : "Updated"} ${MOD.id}`);
           console.log("   " + gray(OUTPUT_DIR) + "\n");
         });

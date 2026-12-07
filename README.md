@@ -1,41 +1,33 @@
-# Traffic Light Assigner (Cities: Skylines II mod)
+# Traffic Light Assigner
 
-Lets a player assign one signal phase of an intersection to a traffic light prop,
-so the prop shows that phase's green or red state.
+Traffic Light Assigner links a selected vehicle movement at a signalized intersection to a traffic light prop in Cities: Skylines II. The panel supports English, Simplified Chinese and Traditional Chinese.
 
-## Status
+## Assign a light
 
-Version 0.1.0 (beta). The C# mod and the React panel build with the official CS2 modding toolchain, and the mod has been published to Paradox Mods.
+1. Open **Traffic Light Assigner**, then select **Start assigning**.
+2. Click a signalized intersection. Choose a movement by its incoming direction, turn and outgoing direction. The selected lane is highlighted, with a dot at its exit.
+3. Click a traffic light prop with working traffic light animations. The same prop can be assigned again to change its source.
 
-Implemented:
-- `Mod.cs`: `IMod` entry point, localization registration, and system registration.
-- `Tools\TrafficLightAssignTool.cs`: select an intersection, cycle its phases, and assign a phase to a traffic light prop.
-- `UI\TrafficLightAssignUISystem.cs` and `ui\src\mods\traffic-light-panel.tsx`: the in-game panel (activate, cycle phase, review, remove, clear all).
-- `Systems\PropSignalMirrorSystem.cs`: sets each assigned prop's light state from its intersection's current signal group.
-- `Data\AssignmentStore.cs`: sidecar JSON storage in the user data folder, one file per city. Nothing is written into the save.
-- `Localization\`: English, Simplified Chinese, and Traditional Chinese string tables.
+The panel lists assignments, including ones whose source lane or prop cannot be identified. Rebuilding a road or moving a prop can require a new assignment. Use **Remove** to restore a prop's normal display.
 
-Prop light control (decoded from the game's IL with an interpreter run on `UpdateTrafficLightState`):
-- The game recomputes each prop's `TrafficLight.m_State` every frame, so the mod never writes `m_State`.
-- Signal groups are 1-based (`m_CurrentSignalGroup` 0 means none). Mask bit n stands for group n+1, so a phase index p maps to bit p.
-- `m_GroupMask0` controls the low nibble and `m_GroupMask1` the high nibble. The mod sets both to `1 << phaseIndex`.
-- Nibbles are `TrafficLightState` lamp bits (Red=1, Yellow=2, Green=4, Flashing=8). For an active group in Ongoing/Extending/Extended the result is Green. In Beginning, the next group shows Red+Yellow (3). Other cases show Red, or Flashing red (9) when the flag bit is set.
+## Save compatibility
 
-Sub-object limitation (resolved in code): the game only updates props that are sub-objects of an intersection. The mod therefore computes each assigned prop's state itself, using a table generated from the game's own `UpdateTrafficLightState` bytecode (`LightTable` in `PropSignalMirrorSystem.cs`). This works for any placed prop and does not modify the save's ECS data. The mod still sets the prop's masks, which is harmless.
+The mod stores assignments in `ModsData/TrafficLightAssigner/playthroughs/<playthrough-id>.json` under the game's user data directory. Different cities with the same name use different files. Saves of the same playthrough share a file, including earlier saves and autosaves. The sidecar is local to the computer.
 
-Still not verified in game:
-- Hit detection for intersections and props in the tool.
+The mod restores the original traffic light component after rendering and again before the game's serialization phase. It adds no save components or asset dependencies. A prop from another mod still requires its own asset. Save files created with older Traffic Light Assigner versions may already contain changed light-group masks.
 
-## API names
-
-These were checked against the metadata of the game's DLLs:
-- `Game.Net.TrafficLights` with fields `m_State` (`Game.Net.TrafficLightState`), `m_CurrentSignalGroup`, `m_NextSignalGroup`, and `m_SignalGroupCount` (all byte).
-- `Game.Objects.TrafficLight` with `m_State` (`Game.Objects.TrafficLightState`: Red, Yellow, Green, Flashing, None) and `m_GroupMask0` / `m_GroupMask1`.
-- `Game.Prefabs.TrafficLightObject` (prefab component) and `Game.Prefabs.PrefabRef` (placed entity's link to its prefab).
-- `Colossal.IDictionarySource` (namespace `Colossal`, in `Colossal.Core.dll`).
+If the panel offers a legacy import, verify the city before importing. Version 1 stored assignments by city name. Imported entries continue to follow their old phase number until replaced with a movement assignment. The original sidecar is kept.
 
 ## Build
 
-Requires .NET SDK 8 and the game installed at the path in the csproj (override with
-`-p:CS2Path="..."`). Run `dotnet build -c Release`. The output `TrafficLightAssigner.dll`
-goes in `%LOCALAPPDATA%\Colossal Order\Cities Skylines II\Mods\TrafficLightAssigner\`.
+Install the official CS2 modding toolchain, .NET SDK 8 and Node.js 18 or later. Run `dotnet build -c Release` or `build.bat`. The build uses the game's `Mod.props` and `Mod.targets`, restores the locked UI dependencies as needed, and deploys the DLL and `TrafficLightAssigner.mjs` together to the official toolchain's local Mods directory.
+
+The toolchain locates the game through `CSII_MANAGEDPATH`. Use `-p:CS2Path="path to Cities Skylines II"` to point at a different installation. For a standalone UI build, run `npm ci` and `npm run build` in `ui`. It uses the configured game user data folder, or `ui/build` when `CSII_USERDATAPATH` is unset.
+
+## In-game regression checks
+
+- Select different turns from one approach and compare the prop with each lane's signal, including yellow transitions.
+- Assign a standalone prop and an intersection-owned light, then remove each assignment and check that vanilla rendering resumes.
+- Save with the mod active, load with it disabled, and verify the original signal lights and road traffic.
+- Load two unrelated cities with the same name. Check the assignment list, then re-open one city in another save slot.
+- Switch the game's language among English, Simplified Chinese and Traditional Chinese.

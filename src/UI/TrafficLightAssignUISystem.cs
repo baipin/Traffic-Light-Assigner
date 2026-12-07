@@ -1,107 +1,112 @@
+using Colossal.Serialization.Entities;
 using Colossal.UI.Binding;
 using Game;
-using Game.SceneFlow;
 using Game.City;
+using Game.PSI;
+using Game.SceneFlow;
+using Game.Tools;
 using Game.UI;
 using TrafficLightAssigner.Data;
+using TrafficLightAssigner.Systems;
 using TrafficLightAssigner.Tools;
-using Game.Tools;
-using Unity.Entities;
 
 namespace TrafficLightAssigner.UI
 {
-    /// <summary>
-    /// Bridge between the React panel (ui/src) and the C# tool and store.
-    /// Binding group: "TLA". The panel reads "state" and triggers "activate", "clearSelection",
-    /// "cyclePhase", "clearAll" and "remove" (with an index argument).
-    /// </summary>
     public partial class TrafficLightAssignUISystem : UISystemBase
     {
         private const string Group = "TLA";
-
-        private ToolSystem _toolSystem;
+        private ToolSystem _tools;
         private TrafficLightAssignTool _tool;
-        private RawValueBinding _stateBinding;
+        private DefaultToolSystem _defaultTool;
+        private PropSignalMirrorSystem _mirror;
+        private bool _cityLoaded;
 
         protected override void OnCreate()
         {
             base.OnCreate();
-
-            _toolSystem = World.GetOrCreateSystemManaged<ToolSystem>();
+            _tools = World.GetOrCreateSystemManaged<ToolSystem>();
             _tool = World.GetOrCreateSystemManaged<TrafficLightAssignTool>();
+            _defaultTool = World.GetOrCreateSystemManaged<DefaultToolSystem>();
+            _mirror = World.GetOrCreateSystemManaged<PropSignalMirrorSystem>();
 
-            _stateBinding = new RawValueBinding(Group, "state", WriteState);
-            AddUpdateBinding(_stateBinding);
-
-            AddBinding(new TriggerBinding(Group, "activate", () => _toolSystem.activeTool = _tool));
-            AddBinding(new TriggerBinding(Group, "clearSelection", () => _tool.ClearSelection()));
-            AddBinding(new TriggerBinding(Group, "cyclePhase", () => _tool.CyclePhase()));
-            AddBinding(new TriggerBinding(Group, "clearAll", () =>
+            AddUpdateBinding(new RawValueBinding(Group, "state", WriteState));
+            AddBinding(new TriggerBinding(Group, "toggleTool", () =>
             {
-                AssignmentStore.Clear();
-                AssignmentStore.Flush();
+                if (_cityLoaded && AssignmentStore.CanEdit)
+                    _tools.activeTool = _tools.activeTool == _tool ? (ToolBaseSystem)_defaultTool : _tool;
             }));
-            AddBinding(new TriggerBinding<int>(Group, "remove", index =>
+            AddBinding(new TriggerBinding(Group, "clearSelection", _tool.ClearSelection));
+            AddBinding(new TriggerBinding<int>(Group, "selectMovement", _tool.SelectMovement, ValueReaders.Create<int>()));
+            AddBinding(new TriggerBinding<int>(Group, "clearAll", AssignmentStore.Clear, ValueReaders.Create<int>()));
+            AddBinding(new TriggerBinding(Group, "importLegacy", AssignmentStore.ImportLegacy));
+            AddBinding(new TriggerBinding<int, int>(Group, "remove", AssignmentStore.RemoveAt,
+                ValueReaders.Create<int>(), ValueReaders.Create<int>()));
+        }
+
+        public override GameMode gameMode => GameMode.Game;
+
+        protected override void OnGamePreload(Purpose purpose, GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            _mirror.Restore();
+            _cityLoaded = false;
+            AssignmentStore.Unload();
+            _tool.ClearSelection();
+            if (_tools.activeTool == _tool) _tools.activeTool = _defaultTool;
+        }
+
+        protected override void OnGameLoadingComplete(Purpose purpose, GameMode mode)
+        {
+            if (mode != GameMode.Game) return;
+            var city = World.GetOrCreateSystemManaged<CityConfigurationSystem>();
+            AssignmentStore.Load(Telemetry.GetCurrentSession(), city.cityName);
+            _cityLoaded = true;
+        }
+
+        private void WriteState(IJsonWriter writer)
+        {
+            writer.TypeBegin("TLA.State");
+            writer.PropertyName("ready"); writer.Write(_cityLoaded);
+            writer.PropertyName("canEdit"); writer.Write(AssignmentStore.CanEdit);
+            writer.PropertyName("writeFailed"); writer.Write(AssignmentStore.WriteFailed);
+            writer.PropertyName("canImport"); writer.Write(AssignmentStore.CanImportLegacy);
+            writer.PropertyName("revision"); writer.Write(AssignmentStore.Revision);
+            writer.PropertyName("active"); writer.Write(_tools.activeTool == _tool);
+            writer.PropertyName("hasSelection"); writer.Write(_tool.HasSelection);
+            writer.PropertyName("selected"); writer.Write(_tool.SelectedMovement);
+
+            writer.PropertyName("movements");
+            writer.ArrayBegin((uint)_tool.Movements.Count);
+            foreach (var movement in _tool.Movements)
             {
-                AssignmentStore.RemoveAt(index);
-                AssignmentStore.Flush();
-            }, ValueReaders.Create<int>()));
-
-            // This system lives for the whole session, so the subscription is never removed.
-            GameManager.instance.onGameLoadingComplete += (_, mode) =>
-            {
-                if (mode == GameMode.Game) LoadCityAssignments();
-            };
-        }
-
-        protected override void OnDestroy()
-        {
-            AssignmentStore.Flush();
-            base.OnDestroy();
-        }
-
-        private void LoadCityAssignments()
-        {
-            var config = World.GetOrCreateSystemManaged<CityConfigurationSystem>();
-            AssignmentStore.LoadCity(config.cityName);
-        }
-
-        private void WriteState(IJsonWriter w)
-        {
-            w.TypeBegin("TLA.State");
-
-            w.PropertyName("active");
-            w.Write(_toolSystem.activeTool == _tool);
-
-            w.PropertyName("hasSelection");
-            w.Write(_tool.HasSelection);
-
-            w.PropertyName("phase");
-            w.Write(_tool.SelectedPhase);
-
-            w.PropertyName("phaseCount");
-            w.Write(_tool.PhaseCount);
+                writer.TypeBegin("TLA.Movement");
+                writer.PropertyName("approach"); writer.Write(movement.Approach);
+                writer.PropertyName("exit"); writer.Write(movement.Exit);
+                writer.PropertyName("turn"); writer.Write(movement.Turn);
+                writer.TypeEnd();
+            }
+            writer.ArrayEnd();
 
             var assignments = AssignmentStore.All;
-            w.PropertyName("assignments");
-            w.ArrayBegin((uint)assignments.Count);
+            writer.PropertyName("assignments");
+            writer.ArrayBegin((uint)assignments.Count);
             for (int i = 0; i < assignments.Count; i++)
             {
-                var a = assignments[i];
-                w.TypeBegin("TLA.Assignment");
-                w.PropertyName("index");
-                w.Write(i);
-                w.PropertyName("phase");
-                w.Write(a.phaseIndex);
-                w.PropertyName("x");
-                w.Write(a.propX);
-                w.PropertyName("z");
-                w.Write(a.propZ);
-                w.TypeEnd();
+                var assignment = assignments[i];
+                writer.TypeBegin("TLA.Assignment");
+                writer.PropertyName("movement"); writer.Write(assignment.movement);
+                writer.PropertyName("resolved"); writer.Write(_mirror.IsResolved(i));
+                writer.PropertyName("approach"); writer.Write(assignment.approach);
+                writer.PropertyName("exit"); writer.Write(assignment.exit);
+                writer.PropertyName("turn"); writer.Write(assignment.turn);
+                writer.PropertyName("phase"); writer.Write(assignment.phaseIndex + 1);
+                writer.PropertyName("x"); writer.Write(assignment.propX);
+                writer.PropertyName("y"); writer.Write(assignment.propY);
+                writer.PropertyName("z"); writer.Write(assignment.propZ);
+                writer.TypeEnd();
             }
-            w.ArrayEnd();
-
-            w.TypeEnd();
+            writer.ArrayEnd();
+            writer.TypeEnd();
         }
     }
 }

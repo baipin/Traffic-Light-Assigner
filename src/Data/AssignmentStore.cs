@@ -1,116 +1,183 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace TrafficLightAssigner.Data
 {
-    /// <summary>
-    /// One assignment: a traffic light prop shows the state of one signal phase
-    /// of one intersection. Stored by world position, never by entity index,
-    /// because entity indices are not stable across loads.
-    /// </summary>
     [Serializable]
-    public sealed class Assignment
+    internal sealed class Assignment
     {
-        public float nodeX, nodeZ;   // intersection position
-        public int phaseIndex;       // which signal phase to mirror
-        public float propX, propZ;   // traffic light prop position
-        public float propRotY;       // prop rotation (degrees around Y)
+        public float nodeX, nodeZ, propX, propZ, propRotY;
+        public int phaseIndex = 0; // Used only by imported v1 assignments.
+        public bool movement;
+        public float nodeY, propY;
+        public float3 laneStart, laneEnd;
+        public int approach, exit, turn;
+        public string propPrefab;
+
+        internal float3 NodePosition => new float3(nodeX, nodeY, nodeZ);
+        internal float3 PropPosition => new float3(propX, propY, propZ);
+
+        internal bool MatchesProp(float3 position, float yaw, string prefab)
+        {
+            if (movement && !string.Equals(propPrefab, prefab, StringComparison.Ordinal)) return false;
+            float distance = movement ? math.distancesq(PropPosition, position)
+                : math.distancesq(PropPosition.xz, position.xz);
+            return distance <= 0.01f && Mathf.Abs(Mathf.DeltaAngle(propRotY, yaw)) <= 2f;
+        }
     }
 
     [Serializable]
     internal sealed class AssignmentFile
     {
-        public int version = 1;
-        public List<Assignment> assignments = new List<Assignment>();
+        public int version;
+        public List<Assignment> assignments;
     }
 
-    /// <summary>
-    /// Stores assignments in a file owned by this mod, under the user data folder.
-    /// Removing the mod leaves the save untouched: no data is written into the save.
-    /// </summary>
-    public static class AssignmentStore
+    internal static class AssignmentStore
     {
+        private const int Version = 2;
         private static string _folder;
-        private static string _cityKey;
-        private static AssignmentFile _data = new AssignmentFile();
-        private static bool _dirty;
+        private static string _path;
+        private static string _legacyPath;
+        private static List<Assignment> _assignments = new List<Assignment>();
 
-        public static IReadOnlyList<Assignment> All => _data.assignments;
+        internal static IReadOnlyList<Assignment> All => _assignments;
+        internal static int Revision { get; private set; }
+        internal static bool CanEdit { get; private set; }
+        internal static bool WriteFailed { get; private set; }
+        internal static bool CanImportLegacy { get; private set; }
 
-        public static void Initialize(string modId)
+        internal static void Initialize(string modId)
         {
-            _folder = Path.Combine(
-                Application.persistentDataPath, "ModsData", modId);
-            Directory.CreateDirectory(_folder);
+            _folder = Path.Combine(Application.persistentDataPath, "ModsData", modId);
         }
 
-        /// <summary>Call when a city is loaded. Each city gets its own file.</summary>
-        public static void LoadCity(string cityName)
+        internal static void Load(Guid playthrough, string cityName)
         {
-            Flush();
-            _cityKey = Sanitize(cityName);
-            _data = new AssignmentFile();
-            string path = FilePath();
-            if (path == null || !File.Exists(path)) return;
+            Unload();
+            if (playthrough == Guid.Empty) return;
 
+            _path = Path.Combine(_folder, "playthroughs", playthrough.ToString("N") + ".json");
             try
             {
-                _data = JsonUtility.FromJson<AssignmentFile>(File.ReadAllText(path)) ?? new AssignmentFile();
-                _data.assignments ??= new List<Assignment>();
+                if (File.Exists(_path)) _assignments = Read(_path, Version);
+                string legacyName = cityName ?? string.Empty;
+                foreach (char c in Path.GetInvalidFileNameChars()) legacyName = legacyName.Replace(c, '_');
+                if (string.IsNullOrEmpty(legacyName)) legacyName = "default";
+                _legacyPath = Path.Combine(_folder, legacyName + ".json");
+                CanImportLegacy = !File.Exists(_path) && File.Exists(_legacyPath);
+                CanEdit = true;
             }
             catch (Exception e)
             {
-                Mod.Log.Error($"Failed to read assignments: {e}");
-                _data = new AssignmentFile();
+                Mod.Log.Error($"Failed to read assignments from {_path}: {e}");
             }
         }
 
-        public static void Add(Assignment a)
+        internal static void Unload()
         {
-            _data.assignments.Add(a);
-            _dirty = true;
+            _path = null;
+            _legacyPath = null;
+            _assignments = new List<Assignment>();
+            CanEdit = false;
+            CanImportLegacy = false;
+            WriteFailed = false;
+            Revision++;
         }
 
-        public static void Clear()
+        internal static void Assign(Assignment assignment)
         {
-            _data.assignments.Clear();
-            _dirty = true;
+            var next = new List<Assignment>(_assignments);
+            next.RemoveAll(item => item.MatchesProp(assignment.PropPosition, assignment.propRotY, assignment.propPrefab));
+            next.Add(assignment);
+            Commit(next);
         }
 
-        public static void RemoveAt(int index)
+        internal static void RemoveAt(int index, int revision)
         {
-            if (index < 0 || index >= _data.assignments.Count) return;
-            _data.assignments.RemoveAt(index);
-            _dirty = true;
+            if (revision != Revision || index < 0 || index >= _assignments.Count) return;
+            var next = new List<Assignment>(_assignments);
+            next.RemoveAt(index);
+            Commit(next);
         }
 
-        public static void Flush()
+        internal static void Clear(int revision)
         {
-            string path = FilePath();
-            if (!_dirty || path == null) return;
+            if (revision == Revision && _assignments.Count > 0) Commit(new List<Assignment>());
+        }
+
+        internal static void ImportLegacy()
+        {
+            if (!CanEdit || !CanImportLegacy) return;
             try
             {
-                File.WriteAllText(path, JsonUtility.ToJson(_data, true));
-                _dirty = false;
+                Commit(Read(_legacyPath, 1));
             }
             catch (Exception e)
             {
-                Mod.Log.Error($"Failed to write assignments: {e}");
+                WriteFailed = true;
+                Mod.Log.Error($"Failed to import legacy assignments from {_legacyPath}: {e}");
             }
         }
 
-        private static string FilePath()
+        private static List<Assignment> Read(string path, int version)
         {
-            if (_folder == null || _cityKey == null) return null;
-            return Path.Combine(_folder, _cityKey + ".json");
+            var file = JsonUtility.FromJson<AssignmentFile>(File.ReadAllText(path));
+            if (file?.version != version || file.assignments == null)
+                throw new InvalidDataException("Unsupported or malformed assignment file.");
+
+            var assignments = new List<Assignment>();
+            foreach (Assignment item in file.assignments)
+            {
+                if (item == null) continue;
+                if (version == 1) item.movement = false;
+                if (!math.all(math.isfinite(item.NodePosition)) || !math.all(math.isfinite(item.PropPosition))
+                    || !math.isfinite(item.propRotY)) continue;
+                if (item.movement ? !math.all(math.isfinite(item.laneStart)) || !math.all(math.isfinite(item.laneEnd))
+                    || string.IsNullOrEmpty(item.propPrefab) || item.approach < 0 || item.approach > 7
+                    || item.exit < 0 || item.exit > 7 || item.turn < 0 || item.turn > 3
+                    : item.phaseIndex < 0 || item.phaseIndex >= 16) continue;
+                // The last entry wins for props assigned more than once by the beta.
+                assignments.RemoveAll(previous => previous.MatchesProp(item.PropPosition, item.propRotY, item.propPrefab));
+                assignments.Add(item);
+            }
+
+            return assignments;
         }
 
-        private static string Sanitize(string name)
+        private static void Commit(List<Assignment> next)
         {
-            foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-            return string.IsNullOrEmpty(name) ? "default" : name;
+            if (!CanEdit) return;
+            string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path));
+                File.WriteAllText(temporary, JsonUtility.ToJson(new AssignmentFile
+                {
+                    version = Version,
+                    assignments = next
+                }, true));
+                if (File.Exists(_path)) File.Replace(temporary, _path, null);
+                else File.Move(temporary, _path);
+                _assignments = next;
+                CanImportLegacy = false;
+                WriteFailed = false;
+                Revision++;
+            }
+            catch (Exception e)
+            {
+                WriteFailed = true;
+                Mod.Log.Error($"Failed to write assignments to {_path}: {e}");
+            }
+            finally
+            {
+                try { File.Delete(temporary); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
 }

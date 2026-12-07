@@ -1,135 +1,189 @@
-using System;
+using System.Collections.Generic;
 using Game.Common;
 using Game.Net;
 using Game.Objects;
 using Game.Prefabs;
+using Game.Rendering;
 using Game.Tools;
 using TrafficLightAssigner.Data;
 using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
+using SubLane = Game.Net.SubLane;
+using Transform = Game.Objects.Transform;
 
 namespace TrafficLightAssigner.Tools
 {
-    /// <summary>
-    /// Assignment tool.
-    ///   Apply (left click) on an intersection  -> select it (phase resets to 0).
-    ///   Apply (left click) on a traffic light prop -> assign the selected phase of the selected intersection.
-    ///   Secondary apply (right click) on an intersection -> cycle the selected phase.
-    ///   Cancel -> clear the selection.
-    /// </summary>
     public partial class TrafficLightAssignTool : ToolBaseSystem
     {
-        private ToolRaycastSystem _raycast;
-        private Entity _selectedNode = Entity.Null;
-        private float3 _selectedNodePosition;
-        private int _selectedPhase;
-        private int _phaseCount;
+        private readonly List<LaneMovement> _movements = new List<LaneMovement>();
+        private OverlayRenderSystem _overlay;
+        private PrefabSystem _prefabs;
+        private Entity _node;
 
         public override string toolID => "TrafficLightAssigner.Tool";
-
-        public int SelectedPhase => _selectedPhase;
-        public int PhaseCount => _phaseCount;
-        public bool HasSelection => _selectedNode != Entity.Null;
+        internal IReadOnlyList<LaneMovement> Movements => _movements;
+        internal bool HasSelection => _node != Entity.Null;
+        internal int SelectedMovement { get; private set; }
 
         protected override void OnCreate()
         {
             base.OnCreate();
-            _raycast = World.GetOrCreateSystemManaged<ToolRaycastSystem>();
+            _prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
+            _overlay = World.GetOrCreateSystemManaged<OverlayRenderSystem>();
+        }
+
+        protected override void OnStartRunning()
+        {
+            base.OnStartRunning();
+            applyAction.shouldBeEnabled = true;
+            secondaryApplyAction.shouldBeEnabled = true;
+            cancelAction.shouldBeEnabled = true;
         }
 
         protected override void OnStopRunning()
         {
+            ClearSelection();
             base.OnStopRunning();
-            _selectedNode = Entity.Null;
         }
 
-        // This tool places nothing, so it has no prefab.
-        public override PrefabBase GetPrefab() => null;
+        public override void InitializeRaycast()
+        {
+            base.InitializeRaycast();
+            m_ToolRaycastSystem.typeMask = HasSelection ? TypeMask.StaticObjects : TypeMask.Net;
+            m_ToolRaycastSystem.netLayerMask = Layer.Road | Layer.PublicTransportRoad;
+            m_ToolRaycastSystem.raycastFlags |= RaycastFlags.SubElements;
+        }
 
+        public override PrefabBase GetPrefab() => null;
         public override bool TrySetPrefab(PrefabBase prefab) => false;
 
         protected override JobHandle OnUpdate(JobHandle inputDeps)
         {
-            if (cancelAction.WasPressedThisFrame())
+            if (!AssignmentStore.CanEdit || cancelAction.WasPressedThisFrame())
             {
-                ClearSelection();
+                if (HasSelection) ClearSelection();
+                else m_ToolSystem.activeTool = World.GetOrCreateSystemManaged<DefaultToolSystem>();
                 return inputDeps;
             }
 
-            if (!_raycast.GetRaycastResult(out RaycastResult result))
-                return inputDeps;
+            bool apply = applyAction.WasPressedThisFrame();
+            bool cycle = secondaryApplyAction.WasPressedThisFrame();
+            if (!HasSelection && !apply) return inputDeps;
+            inputDeps.Complete();
 
-            Entity hit = result.m_Hit.m_HitEntity;
-            if (hit == Entity.Null)
-                return inputDeps;
-
-            if (applyAction.WasPressedThisFrame())
+            if (HasSelection)
             {
-                if (EntityManager.HasComponent<TrafficLights>(hit))
+                if (!IsIntersection(_node) ||
+                    (_movements.Count > 0 && !LaneMovement.TryRead(EntityManager, _movements[SelectedMovement].Entity, out _)))
                 {
-                    SelectNode(hit);
+                    ClearSelection();
+                    return default;
                 }
-                else if (HasSelection && IsTrafficLightProp(hit))
+
+                if (cycle && _movements.Count > 0) SelectMovement((SelectedMovement + 1) % _movements.Count);
+                if (apply && GetRaycastResult(out Entity owner, out RaycastHit hit))
                 {
-                    AssignToProp(hit);
+                    Entity prop = IsProp(hit.m_HitEntity) ? hit.m_HitEntity : owner;
+                    if (IsProp(prop) && _movements.Count > 0) Assign(prop);
                 }
+
+                DrawMovement();
             }
-            else if (secondaryApplyAction.WasPressedThisFrame() && HasSelection && hit == _selectedNode)
+            else if (apply && GetRaycastResult(out Entity owner, out RaycastHit hit))
             {
-                CyclePhase();
+                Entity node = FindNode(owner, hit);
+                if (node != Entity.Null) SelectNode(node);
             }
 
-            return inputDeps;
+            return default;
         }
+
+        internal void ClearSelection()
+        {
+            _node = Entity.Null;
+            _movements.Clear();
+            SelectedMovement = 0;
+        }
+
+        internal void SelectMovement(int index)
+        {
+            if (index >= 0 && index < _movements.Count) SelectedMovement = index;
+        }
+
+        private Entity FindNode(Entity owner, RaycastHit hit)
+        {
+            if (IsIntersection(hit.m_HitEntity)) return hit.m_HitEntity;
+            if (IsIntersection(owner)) return owner;
+            if (!EntityManager.HasComponent<Edge>(owner)) return Entity.Null;
+
+            var edge = EntityManager.GetComponentData<Edge>(owner);
+            // A road hit can represent the junction at its nearest endpoint.
+            Entity node = hit.m_CurvePosition < 0.5f ? edge.m_Start : edge.m_End;
+            return IsIntersection(node) && math.distancesq(NodePosition(node), hit.m_HitPosition) <= 24f * 24f
+                ? node : Entity.Null;
+        }
+
+        private bool IsIntersection(Entity entity) => EntityManager.HasComponent<Node>(entity)
+            && EntityManager.HasComponent<TrafficLights>(entity) && EntityManager.HasBuffer<SubLane>(entity)
+            && !EntityManager.HasComponent<Deleted>(entity) && !EntityManager.HasComponent<Temp>(entity);
+
+        private bool IsProp(Entity entity) => EntityManager.HasComponent<TrafficLight>(entity)
+            && EntityManager.HasComponent<Transform>(entity) && EntityManager.HasComponent<PrefabRef>(entity)
+            && !EntityManager.HasComponent<Deleted>(entity) && !EntityManager.HasComponent<Temp>(entity);
+
+        private float3 NodePosition(Entity node) => EntityManager.GetComponentData<Node>(node).m_Position;
 
         private void SelectNode(Entity node)
         {
-            _selectedNode = node;
-            _selectedNodePosition = EntityManager.GetComponentData<Game.Objects.Transform>(node).m_Position;
-            _selectedPhase = 0;
-            _phaseCount = Math.Max(1, (int)EntityManager.GetComponentData<TrafficLights>(node).m_SignalGroupCount);
-        }
+            _node = node;
+            foreach (var subLane in EntityManager.GetBuffer<SubLane>(node, true))
+                if (LaneMovement.TryRead(EntityManager, subLane.m_SubLane, out var movement)) _movements.Add(movement);
 
-        /// <summary>Advances the selected phase, wrapping around. Used by the panel and right click.</summary>
-        public void CyclePhase()
-        {
-            if (!HasSelection) return;
-            _selectedPhase = (_selectedPhase + 1) % _phaseCount;
-        }
-
-        /// <summary>Drops the selected intersection and resets the phase.</summary>
-        public void ClearSelection()
-        {
-            _selectedNode = Entity.Null;
-            _selectedPhase = 0;
-            _phaseCount = 0;
-        }
-
-        private bool IsTrafficLightProp(Entity e)
-        {
-            if (!EntityManager.HasComponent<Game.Prefabs.PrefabRef>(e)) return false;
-            var prefab = EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(e).m_Prefab;
-            return EntityManager.HasComponent<Game.Prefabs.TrafficLightObject>(prefab);
-        }
-
-        private void AssignToProp(Entity prop)
-        {
-            var propPos = EntityManager.GetComponentData<Game.Objects.Transform>(prop).m_Position;
-            var rot = EntityManager.GetComponentData<Game.Objects.Transform>(prop).m_Rotation;
-            float yaw = math.degrees(math.Euler(rot).y);
-
-            AssignmentStore.Add(new Assignment
+            _movements.Sort((left, right) =>
             {
-                nodeX = _selectedNodePosition.x,
-                nodeZ = _selectedNodePosition.z,
-                phaseIndex = _selectedPhase,
-                propX = propPos.x,
-                propZ = propPos.z,
-                propRotY = yaw,
+                int result = left.Approach.CompareTo(right.Approach);
+                if (result == 0) result = left.Turn.CompareTo(right.Turn);
+                if (result == 0) result = left.Exit.CompareTo(right.Exit);
+                if (result == 0) result = left.Curve.a.x.CompareTo(right.Curve.a.x);
+                if (result == 0) result = left.Curve.a.z.CompareTo(right.Curve.a.z);
+                if (result == 0) result = left.Curve.d.x.CompareTo(right.Curve.d.x);
+                return result == 0 ? left.Curve.d.z.CompareTo(right.Curve.d.z) : result;
             });
-            AssignmentStore.Flush();
-            Mod.Log.Info($"Assigned phase {_selectedPhase} to prop at {propPos}");
+        }
+
+        private void Assign(Entity prop)
+        {
+            var selected = _movements[SelectedMovement];
+            if (!LaneMovement.TryRead(EntityManager, selected.Entity, out var movement)) return;
+
+            var prefab = EntityManager.GetComponentData<PrefabRef>(prop).m_Prefab;
+            if (!EntityManager.HasComponent<PrefabData>(prefab)) return;
+            string prefabName = _prefabs.GetPrefabName(prefab);
+            if (string.IsNullOrEmpty(prefabName)) return;
+            var transform = EntityManager.GetComponentData<Transform>(prop);
+            float3 node = NodePosition(_node);
+            AssignmentStore.Assign(new Assignment
+            {
+                movement = true,
+                nodeX = node.x, nodeY = node.y, nodeZ = node.z,
+                laneStart = movement.Curve.a, laneEnd = movement.Curve.d,
+                approach = movement.Approach, exit = movement.Exit, turn = movement.Turn,
+                propX = transform.m_Position.x, propY = transform.m_Position.y, propZ = transform.m_Position.z,
+                propRotY = math.degrees(math.Euler(transform.m_Rotation).y),
+                propPrefab = prefabName
+            });
+        }
+
+        private void DrawMovement()
+        {
+            if (_movements.Count == 0) return;
+            var curve = _movements[SelectedMovement].Curve;
+            var buffer = _overlay.GetBuffer(out JobHandle dependencies);
+            dependencies.Complete();
+            var color = new UnityEngine.Color(0.15f, 0.82f, 1f, 0.95f);
+            buffer.DrawCurve(color, curve, 0.5f);
+            buffer.DrawCircle(color, curve.d, 1f);
         }
     }
 }

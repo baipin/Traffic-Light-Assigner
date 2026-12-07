@@ -13,10 +13,7 @@
     <!--The file where mod information which is required for publishing mod on PDX mods are stored-->
     <PublishConfigurationPath>Properties\PublishConfiguration.xml</PublishConfigurationPath>
 
-    <!-- Game install folder used when CSII_MANAGEDPATH is not set. Override with -p:CS2Path="..." if needed -->
-    <CS2Path Condition="'$(CS2Path)' == ''">F:\SteamLibrary\steamapps\common\Cities Skylines II</CS2Path>
-    <!-- Must be defined before the toolchain imports below, which keep an existing ManagedPath -->
-    <ManagedPath>$(CS2Path)\Cities2_Data\Managed</ManagedPath>
+    <ManagedPath Condition="'$(ManagedPath)' == '' AND '$(CS2Path)' != ''">$(CS2Path)\Cities2_Data\Managed</ManagedPath>
   </PropertyGroup>
 
   <!--Imports must be after PropertyGroup block-->
@@ -30,6 +27,10 @@
   <ItemGroup>
     <Reference Include="Game">
       <HintPath>$(ManagedPath)\Game.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Colossal.Mathematics">
+      <HintPath>$(ManagedPath)\Colossal.Mathematics.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Colossal.Core">
@@ -90,5 +91,15 @@
     <None Include="$(ModPropsFile)" Link="Properties\Mod.props" />
     <None Include="$(ModTargetsFile)" Link="Properties\Mod.targets" />
   </ItemGroup>
+
+  <Target Name="RestoreUI" Condition="!Exists('$(MSBuildProjectDirectory)\ui\node_modules\webpack\bin\webpack.js')">
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(MSBuildProjectDirectory)\ui" />
+  </Target>
+
+  <Target Name="BuildUI" BeforeTargets="DeployWIP" DependsOnTargets="RestoreUI" Condition="'$(NeedBuild)' == 'true'">
+    <Exec Command="npm run build"
+          WorkingDirectory="$(MSBuildProjectDirectory)\ui"
+          EnvironmentVariables="TLA_UI_OUTPUT=$([System.IO.Path]::GetFullPath('$(OutDir)'))" />
+  </Target>
 
 </Project>

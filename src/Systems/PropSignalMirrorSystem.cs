@@ -1,145 +1,224 @@
+using System.Collections.Generic;
 using Game;
+using Game.Common;
 using Game.Net;
 using Game.Objects;
+using Game.Prefabs;
+using Game.SceneFlow;
+using Game.Simulation;
+using Game.Tools;
+using TrafficLightAssigner.Data;
+using TrafficLightAssigner.Tools;
+using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
-using TrafficLightAssigner.Data;
+using SubLane = Game.Net.SubLane;
+using LightState = Game.Objects.TrafficLightState;
+using Transform = Game.Objects.Transform;
 
 namespace TrafficLightAssigner.Systems
 {
-    /// <summary>
-    /// Each frame group, for every assignment, reads the intersection's current
-    /// signal phase and decides whether the assigned traffic light prop should show
-    /// green (its phase is active) or red (it is not).
-    ///
-    /// Entities are resolved by position every ~1 s, so no entity indices are stored.
-    /// </summary>
     public partial class PropSignalMirrorSystem : GameSystemBase
     {
-        private const float ResolveIntervalSeconds = 1f;
-        private float _timer;
-        private Entity[] _nodes = new Entity[0];
-        private Entity[] _props = new Entity[0];
+        private struct Match
+        {
+            internal Entity Node, Lane, Prop;
+        }
 
-        private EntityQuery _intersectionQuery;
-        private EntityQuery _propQuery;
+        private EntityQuery _nodes, _props;
+        private PrefabSystem _prefabs;
+        private Match[] _matches = System.Array.Empty<Match>();
+        private int _revision = -1;
+        private float _nextResolve;
+        private readonly List<KeyValuePair<Entity, TrafficLight>> _originals = new List<KeyValuePair<Entity, TrafficLight>>();
+        private readonly HashSet<Entity> _handledProps = new HashSet<Entity>();
 
         protected override void OnCreate()
         {
             base.OnCreate();
-            _intersectionQuery = GetEntityQuery(
-                ComponentType.ReadOnly<TrafficLights>(),
-                ComponentType.ReadOnly<Node>(),
-                ComponentType.ReadOnly<Game.Objects.Transform>());
-            _propQuery = GetEntityQuery(
-                ComponentType.ReadOnly<Game.Prefabs.PrefabRef>(),
-                ComponentType.ReadOnly<Game.Objects.Transform>());
+            _prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
+            _nodes = GetEntityQuery(ComponentType.ReadOnly<Node>(), ComponentType.ReadOnly<TrafficLights>(),
+                ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Temp>());
+            _props = GetEntityQuery(ComponentType.ReadOnly<TrafficLight>(), ComponentType.ReadOnly<Transform>(),
+                ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Deleted>(), ComponentType.Exclude<Temp>());
         }
 
         protected override void OnUpdate()
         {
-            if (AssignmentStore.All.Count == 0) return;
-
-            _timer -= UnityEngine.Time.deltaTime;
-            if (_timer <= 0f)
-            {
-                _timer = ResolveIntervalSeconds;
-                ResolveEntities();
-            }
-
-            for (int i = 0; i < _nodes.Length && i < AssignmentStore.All.Count; i++)
-            {
-                if (_nodes[i] == Entity.Null || _props[i] == Entity.Null) continue;
-                // Phase/state reading and prop writing are implemented in ApplyState.
-                ApplyState(i);
-            }
-        }
-
-        private void ResolveEntities()
-        {
+            Restore();
             var assignments = AssignmentStore.All;
-            _nodes = new Entity[assignments.Count];
-            _props = new Entity[assignments.Count];
-
-            using var intersections = _intersectionQuery.ToEntityArray(Unity.Collections.Allocator.Temp);
-            using var props = _propQuery.ToEntityArray(Unity.Collections.Allocator.Temp);
-
-            for (int i = 0; i < assignments.Count; i++)
-            {
-                var a = assignments[i];
-                _nodes[i] = FindByPosition(intersections, new float2(a.nodeX, a.nodeZ), 1f, false);
-                _props[i] = FindByPosition(props, new float2(a.propX, a.propZ), 0.5f, true);
-            }
-        }
-
-        private Entity FindByPosition(Unity.Collections.NativeArray<Entity> entities, float2 target, float tolerance, bool mustBeTrafficLightProp)
-        {
-            foreach (var e in entities)
-            {
-                if (mustBeTrafficLightProp)
-                {
-                    var prefab = EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(e).m_Prefab;
-                    if (!EntityManager.HasComponent<Game.Prefabs.TrafficLightObject>(prefab)) continue;
-                }
-                var pos = EntityManager.GetComponentData<Game.Objects.Transform>(e).m_Position;
-                if (math.distance(new float2(pos.x, pos.z), target) <= tolerance) return e;
-            }
-            return Entity.Null;
-        }
-
-        /// <summary>
-        /// Light state table, generated by running the game's UpdateTrafficLightState bytecode.
-        /// Index: [intersection TrafficLightState (0..6), (m_Flags & 1), current group == this prop's group, next group == this prop's group].
-        /// Values are TrafficLightState nibbles for both halves of TrafficLight.m_State (low = mask 0, high = mask 1).
-        /// </summary>
-        private static readonly ushort[] LightTable =
-        {
-            // Index = ((state * 2 + flags) * 2 + currentMatch) * 2 + nextMatch
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x11, 0x43, 0x11, 0x43, 0x19, 0x4B, 0x19, 0x4B,
-            0x11, 0x11, 0x44, 0x44, 0x19, 0x19, 0x44, 0x44,
-            0x11, 0x11, 0x11, 0x11, 0x19, 0x19, 0x19, 0x19,
-            0x11, 0x11, 0x11, 0x11, 0x19, 0x19, 0x19, 0x19,
-            0x11, 0x11, 0x14, 0x14, 0x19, 0x19, 0x14, 0x14,
-            0x11, 0x11, 0x14, 0x14, 0x19, 0x19, 0x14, 0x14,
-        };
-
-        /// <summary>
-        /// Computes the prop's light state the same way the game does, from the intersection
-        /// (signal groups are 1-based; mask bit n stands for group n+1), and writes it to the prop.
-        /// Works for any placed prop, including ones that are not sub-objects of the intersection,
-        /// so the save's ECS data is never modified.
-        /// </summary>
-        private void ApplyState(int index)
-        {
-            var assignment = AssignmentStore.All[index];
-            Entity node = _nodes[index];
-            Entity prop = _props[index];
-
-            if (assignment.phaseIndex < 0 || assignment.phaseIndex >= 16) return;
-            if (!EntityManager.HasComponent<TrafficLights>(node)) return;
-            if (!EntityManager.HasComponent<Game.Objects.TrafficLight>(prop)) return;
-
-            var signals = EntityManager.GetComponentData<TrafficLights>(node);
-            int group = assignment.phaseIndex + 1;
-            int stateIndex = (int)signals.m_State;
-            if (stateIndex < 0 || stateIndex > 6) stateIndex = 0;
-
-            int flagBit = ((int)signals.m_Flags) & 1;
-            int currentMatch = signals.m_CurrentSignalGroup == group ? 1 : 0;
-            int nextMatch = signals.m_NextSignalGroup == group ? 1 : 0;
-
-            ushort mask = (ushort)(1 << assignment.phaseIndex);
-            ushort lamps = LightTable[((stateIndex * 2 + flagBit) * 2 + currentMatch) * 2 + nextMatch];
-
-            var light = EntityManager.GetComponentData<Game.Objects.TrafficLight>(prop);
-            if (light.m_GroupMask0 == mask && light.m_GroupMask1 == mask && light.m_State == (Game.Objects.TrafficLightState)lamps)
+            if (assignments.Count == 0 || GameManager.instance.gameMode != GameMode.Game || GameManager.instance.isGameLoading)
                 return;
 
-            light.m_GroupMask0 = mask;
-            light.m_GroupMask1 = mask;
-            light.m_State = (Game.Objects.TrafficLightState)lamps;
-            EntityManager.SetComponentData(prop, light);
+            float now = UnityEngine.Time.unscaledTime;
+            if (_revision != AssignmentStore.Revision || now >= _nextResolve)
+            {
+                Resolve(assignments);
+                _revision = AssignmentStore.Revision;
+                _nextResolve = now + 3f;
+            }
+
+            _handledProps.Clear();
+            for (int index = assignments.Count - 1; index >= 0; index--)
+            {
+                var assignment = assignments[index];
+                var match = _matches[index];
+                if (!IsLive(match.Prop) || !IsLive(match.Node) || !EntityManager.HasComponent<TrafficLights>(match.Node)
+                    || !EntityManager.HasComponent<TrafficLight>(match.Prop) || !PropMatches(match.Prop, assignment)
+                    || !NodeMatches(match.Node, assignment) || !TryGetState(match, assignment, out LightState state)
+                    || !_handledProps.Add(match.Prop)) continue;
+
+                var light = EntityManager.GetComponentData<TrafficLight>(match.Prop);
+                ushort lamps = (ushort)state;
+                var display = (LightState)(lamps | (lamps << 4));
+                if (light.m_State == display) continue;
+
+                _originals.Add(new KeyValuePair<Entity, TrafficLight>(match.Prop, light));
+                light.m_State = display;
+                EntityManager.SetComponentData(match.Prop, light);
+            }
+        }
+
+        internal bool IsResolved(int index) => _revision == AssignmentStore.Revision && index < _matches.Length
+            && _matches[index].Prop != Entity.Null && _matches[index].Node != Entity.Null
+            && (!AssignmentStore.All[index].movement || _matches[index].Lane != Entity.Null);
+
+        internal void Restore()
+        {
+            if (_originals.Count == 0) return;
+
+            // Wait for the renderer's component readers before restoring the vanilla data.
+            EntityManager.CompleteDependencyBeforeRW<TrafficLight>();
+            foreach (var original in _originals)
+            {
+                if (EntityManager.HasComponent<TrafficLight>(original.Key))
+                    EntityManager.SetComponentData(original.Key, original.Value);
+            }
+
+            _originals.Clear();
+        }
+
+        protected override void OnDestroy()
+        {
+            Restore();
+            base.OnDestroy();
+        }
+
+        private void Resolve(IReadOnlyList<Assignment> assignments)
+        {
+            _matches = new Match[assignments.Count];
+            using var nodes = _nodes.ToEntityArray(Allocator.Temp);
+            using var props = _props.ToEntityArray(Allocator.Temp);
+
+            for (int index = 0; index < assignments.Count; index++)
+            {
+                var assignment = assignments[index];
+                Entity node = Entity.Null;
+                foreach (var candidate in nodes)
+                {
+                    if (!NodeMatches(candidate, assignment)) continue;
+                    if (node != Entity.Null)
+                    {
+                        node = Entity.Null;
+                        break;
+                    }
+                    node = candidate;
+                }
+                if (node == Entity.Null) continue;
+
+                Entity lane = Entity.Null;
+                if (assignment.movement)
+                {
+                    if (!EntityManager.HasBuffer<SubLane>(node)) continue;
+                    foreach (var subLane in EntityManager.GetBuffer<SubLane>(node, true))
+                    {
+                        if (!LaneMatches(subLane.m_SubLane, assignment)) continue;
+                        if (lane != Entity.Null)
+                        {
+                            lane = Entity.Null;
+                            break;
+                        }
+                        lane = subLane.m_SubLane;
+                    }
+                    if (lane == Entity.Null) continue;
+                }
+
+                Entity prop = Entity.Null;
+                foreach (var candidate in props)
+                {
+                    if (!PropMatches(candidate, assignment)) continue;
+                    if (prop != Entity.Null)
+                    {
+                        prop = Entity.Null;
+                        break;
+                    }
+                    prop = candidate;
+                }
+                _matches[index] = new Match { Node = node, Lane = lane, Prop = prop };
+            }
+        }
+
+        private bool IsLive(Entity entity) => EntityManager.Exists(entity)
+            && !EntityManager.HasComponent<Deleted>(entity) && !EntityManager.HasComponent<Temp>(entity);
+
+        private bool NodeMatches(Entity node, Assignment assignment)
+        {
+            if (!EntityManager.HasComponent<Node>(node)) return false;
+            float3 position = EntityManager.GetComponentData<Node>(node).m_Position;
+            return assignment.movement ? math.distancesq(position, assignment.NodePosition) <= 0.04f
+                : math.distancesq(position.xz, assignment.NodePosition.xz) <= 1f;
+        }
+
+        private bool PropMatches(Entity prop, Assignment assignment)
+        {
+            if (!EntityManager.HasComponent<Transform>(prop) || !EntityManager.HasComponent<PrefabRef>(prop)) return false;
+            var transform = EntityManager.GetComponentData<Transform>(prop);
+            if (math.distancesq(transform.m_Position.xz, assignment.PropPosition.xz) > 0.01f) return false;
+            var prefab = EntityManager.GetComponentData<PrefabRef>(prop).m_Prefab;
+            string name = assignment.movement ? _prefabs.GetPrefabName(prefab) : null;
+            return assignment.MatchesProp(transform.m_Position, math.degrees(math.Euler(transform.m_Rotation).y), name);
+        }
+
+        private bool LaneMatches(Entity lane, Assignment assignment) =>
+            LaneMovement.TryRead(EntityManager, lane, out var movement)
+            && movement.Approach == assignment.approach && movement.Exit == assignment.exit && movement.Turn == assignment.turn
+            && math.distancesq(movement.Curve.a, assignment.laneStart) <= 0.04f
+            && math.distancesq(movement.Curve.d, assignment.laneEnd) <= 0.04f;
+
+        private bool TryGetState(Match match, Assignment assignment, out LightState state)
+        {
+            state = LightState.None;
+            var lights = EntityManager.GetComponentData<TrafficLights>(match.Node);
+            if (assignment.movement)
+            {
+                if (!LaneMatches(match.Lane, assignment)) return false;
+                var signal = EntityManager.GetComponentData<LaneSignal>(match.Lane);
+                state = signal.m_Signal switch
+                {
+                    LaneSignalType.Go => LightState.Green,
+                    LaneSignalType.SafeStop => LightState.Yellow,
+                    LaneSignalType.Yield => LightState.Red | LightState.Yellow,
+                    LaneSignalType.Stop => LightState.Red,
+                    _ => LightState.None
+                };
+                return true;
+            }
+
+            if (assignment.phaseIndex >= lights.m_SignalGroupCount) return false;
+            ushort mask = (ushort)(1 << assignment.phaseIndex);
+            LightState initial = lights.m_CurrentSignalGroup == assignment.phaseIndex + 1 ? LightState.Green : LightState.Red;
+            var phase = new TrafficLight { m_GroupMask0 = mask, m_State = initial };
+            TrafficLightSystem.UpdateTrafficLightState(lights, ref phase);
+            state = (LightState)((ushort)phase.m_State & 0xf);
+            return true;
+        }
+    }
+
+    public partial class RestoreTrafficLightSystem : GameSystemBase
+    {
+        protected override void OnUpdate()
+        {
+            World.GetExistingSystemManaged<PropSignalMirrorSystem>()?.Restore();
         }
     }
 }
