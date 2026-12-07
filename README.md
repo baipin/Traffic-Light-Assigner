@@ -17,7 +17,10 @@ Implemented:
 
 Not yet verified in game:
 - Phase numbering: the phase index is assumed to equal the game's `m_CurrentSignalGroup` value.
-- Whether the game overwrites the prop's `TrafficLight.m_State` each frame. Metadata shows `Game.Simulation.TrafficLightSystem` has `UpdateTrafficLightState`, and its job `UpdateTrafficLightsJob` has `UpdateTrafficLightObjects`. This suggests the game sets prop light states itself, so `ApplyState` may be overwritten. The likely intended mechanism is the prop's `m_GroupMask0`/`m_GroupMask1` (which signal groups the prop reflects), not writing `m_State`. Next step: inspect `UpdateTrafficLightObjects` in a decompiler (ILSpy) to confirm, then change `ApplyState` accordingly.
+- Prop light control (confirmed from the game's IL): `Game.Simulation.TrafficLightSystem.UpdateTrafficLightsJob` calls `UpdateTrafficLightObjects`, which runs `UpdateTrafficLightState` on each prop every frame and writes `TrafficLight.m_State`. So `ApplyState` (which writes `m_State` directly) is overwritten.
+  - Bit *n* in a mask stands for signal group *n*. The intersection's current and next groups become masks.
+  - The prop's `m_GroupMask0` / `m_GroupMask1` select which groups it reflects. `m_State` packs two `TrafficLightState` nibbles: the low nibble is used when mask 0 matches the current group, and the high nibble when mask 1 matches.
+  - Planned fix: set the prop's masks to `1 << phase` and set the nibbles so the active group shows Green and the other shows Red. The exact nibble values for Yellow/Flashing still need decoding (the nibble constants in `UpdateTrafficLightState` are not fully mapped).
 - Hit detection for intersections and props in the tool.
 
 ## API names
