@@ -21,8 +21,9 @@ Prop light control (decoded from the game's IL with an interpreter run on `Updat
 - `m_GroupMask0` controls the low nibble and `m_GroupMask1` the high nibble. The mod sets both to `1 << phaseIndex`.
 - Nibbles are `TrafficLightState` lamp bits (Red=1, Yellow=2, Green=4, Flashing=8). For an active group in Ongoing/Extending/Extended the result is Green. In Beginning, the next group shows Red+Yellow (3). Other cases show Red, or Flashing red (9) when the flag bit is set.
 
+Sub-object limitation (resolved in code): the game only updates props that are sub-objects of an intersection. The mod therefore computes each assigned prop's state itself, using a table generated from the game's own `UpdateTrafficLightState` bytecode (`LightTable` in `PropSignalMirrorSystem.cs`). This works for any placed prop and does not modify the save's ECS data. The mod still sets the prop's masks, which is harmless.
+
 Still not verified in game:
-- Whether the prop must be a sub-object of the intersection for the game to drive it. The mod only maps by position, so a prop that isn't a sub-object will not update.
 - Hit detection for intersections and props in the tool.
 
 ## API names
