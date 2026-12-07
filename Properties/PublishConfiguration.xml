@@ -48,7 +48,14 @@ AI 輔助製作：此模組主要透過 AI 輔助設計，但我已進行詳細�
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
-	<ChangeLog Value="0.1.0 (beta): first public test build." />
+	<ChangeLog>
+## V 0.1.0 (beta)
+- First public test build.
+- Assign a signal phase of an intersection to a traffic light prop.
+- In-game panel to activate the tool, cycle phases, review, remove, and clear assignments.
+- Assignments stored in a mod-owned file, so removing the mod does not affect saves.
+- English, Simplified Chinese, and Traditional Chinese.
+	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "twitter", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme", "bluesky"-->
 	<ExternalLink Type="" Url="" />
 </Publish>
