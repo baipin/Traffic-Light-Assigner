@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine;
 
@@ -16,6 +17,9 @@ namespace TrafficLightAssigner.Data
         public float3 laneStart, laneEnd;
         public int approach, exit, turn;
         public string propPrefab;
+        public int laneNumber;
+
+        [NonSerialized] internal Entity LiveProp;
 
         internal float3 NodePosition => new float3(nodeX, nodeY, nodeZ);
         internal float3 PropPosition => new float3(propX, propY, propZ);
@@ -42,6 +46,7 @@ namespace TrafficLightAssigner.Data
         private static string _folder;
         private static string _path;
         private static string _legacyPath;
+        private static bool _propLocationsDirty;
         private static List<Assignment> _assignments = new List<Assignment>();
 
         internal static IReadOnlyList<Assignment> All => _assignments;
@@ -81,6 +86,7 @@ namespace TrafficLightAssigner.Data
         {
             _path = null;
             _legacyPath = null;
+            _propLocationsDirty = false;
             _assignments = new List<Assignment>();
             CanEdit = false;
             CanImportLegacy = false;
@@ -91,9 +97,27 @@ namespace TrafficLightAssigner.Data
         internal static void Assign(Assignment assignment)
         {
             var next = new List<Assignment>(_assignments);
-            next.RemoveAll(item => item.MatchesProp(assignment.PropPosition, assignment.propRotY, assignment.propPrefab));
+            next.RemoveAll(item => item.LiveProp == assignment.LiveProp || (item.LiveProp == Entity.Null
+                && item.MatchesProp(assignment.PropPosition, assignment.propRotY, assignment.propPrefab)));
             next.Add(assignment);
             Commit(next);
+        }
+
+        internal static void TrackPropPosition(Assignment assignment, float3 position, float yaw)
+        {
+            if (math.distancesq(position, assignment.PropPosition) < 0.0001f
+                && Mathf.Abs(Mathf.DeltaAngle(assignment.propRotY, yaw)) < 0.1f) return;
+
+            assignment.propX = position.x;
+            assignment.propY = position.y;
+            assignment.propZ = position.z;
+            assignment.propRotY = yaw;
+            _propLocationsDirty = true;
+        }
+
+        internal static void FlushPropPositions()
+        {
+            if (_propLocationsDirty) Commit(_assignments, changeRevision: false);
         }
 
         internal static void RemoveAt(int index, int revision)
@@ -148,7 +172,7 @@ namespace TrafficLightAssigner.Data
             return assignments;
         }
 
-        private static void Commit(List<Assignment> next)
+        private static void Commit(List<Assignment> next, bool changeRevision = true)
         {
             if (!CanEdit) return;
             string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -165,7 +189,8 @@ namespace TrafficLightAssigner.Data
                 _assignments = next;
                 CanImportLegacy = false;
                 WriteFailed = false;
-                Revision++;
+                _propLocationsDirty = false;
+                if (changeRevision) Revision++;
             }
             catch (Exception e)
             {

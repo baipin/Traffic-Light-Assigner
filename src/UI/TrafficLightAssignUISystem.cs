@@ -49,6 +49,8 @@ namespace TrafficLightAssigner.UI
         {
             base.OnGamePreload(purpose, mode);
             _mirror.Restore();
+            _mirror.TrackPropPositions();
+            AssignmentStore.FlushPropPositions();
             _cityLoaded = false;
             AssignmentStore.Unload();
             _tool.ClearSelection();
@@ -77,12 +79,14 @@ namespace TrafficLightAssigner.UI
 
             writer.PropertyName("movements");
             writer.ArrayBegin((uint)_tool.Movements.Count);
-            foreach (var movement in _tool.Movements)
+            for (int i = 0; i < _tool.Movements.Count; i++)
             {
+                var movement = _tool.Movements[i];
                 writer.TypeBegin("TLA.Movement");
                 writer.PropertyName("approach"); writer.Write(movement.Approach);
                 writer.PropertyName("exit"); writer.Write(movement.Exit);
                 writer.PropertyName("turn"); writer.Write(movement.Turn);
+                writer.PropertyName("laneNumber"); writer.Write(_tool.LaneNumber(i));
                 writer.TypeEnd();
             }
             writer.ArrayEnd();
@@ -100,6 +104,10 @@ namespace TrafficLightAssigner.UI
                 writer.PropertyName("exit"); writer.Write(assignment.exit);
                 writer.PropertyName("turn"); writer.Write(assignment.turn);
                 writer.PropertyName("phase"); writer.Write(assignment.phaseIndex + 1);
+                writer.PropertyName("laneNumber"); writer.Write(assignment.laneNumber);
+                var prop = _mirror.GetLiveProp(assignment);
+                writer.PropertyName("propIndex"); writer.Write(prop.Index);
+                writer.PropertyName("propVersion"); writer.Write(prop.Version);
                 writer.PropertyName("x"); writer.Write(assignment.propX);
                 writer.PropertyName("y"); writer.Write(assignment.propY);
                 writer.PropertyName("z"); writer.Write(assignment.propZ);

@@ -140,16 +140,7 @@ namespace TrafficLightAssigner.Tools
             foreach (var subLane in EntityManager.GetBuffer<SubLane>(node, true))
                 if (LaneMovement.TryRead(EntityManager, subLane.m_SubLane, out var movement)) _movements.Add(movement);
 
-            _movements.Sort((left, right) =>
-            {
-                int result = left.Approach.CompareTo(right.Approach);
-                if (result == 0) result = left.Turn.CompareTo(right.Turn);
-                if (result == 0) result = left.Exit.CompareTo(right.Exit);
-                if (result == 0) result = left.Curve.a.x.CompareTo(right.Curve.a.x);
-                if (result == 0) result = left.Curve.a.z.CompareTo(right.Curve.a.z);
-                if (result == 0) result = left.Curve.d.x.CompareTo(right.Curve.d.x);
-                return result == 0 ? left.Curve.d.z.CompareTo(right.Curve.d.z) : result;
-            });
+            _movements.Sort(LaneMovement.Compare);
         }
 
         private void Assign(Entity prop)
@@ -171,8 +162,17 @@ namespace TrafficLightAssigner.Tools
                 approach = movement.Approach, exit = movement.Exit, turn = movement.Turn,
                 propX = transform.m_Position.x, propY = transform.m_Position.y, propZ = transform.m_Position.z,
                 propRotY = math.degrees(math.Euler(transform.m_Rotation).y),
-                propPrefab = prefabName
+                propPrefab = prefabName,
+                LiveProp = prop,
+                laneNumber = LaneNumber(SelectedMovement)
             });
+        }
+
+        internal int LaneNumber(int index)
+        {
+            int number = 1;
+            for (int i = index - 1; i >= 0 && _movements[i].SameDirection(_movements[index]); i--) number++;
+            return number;
         }
 
         private void DrawMovement()

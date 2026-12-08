@@ -2,17 +2,21 @@ import { useState } from "react";
 import type { CSSProperties } from "react";
 import { bindValue, trigger, useValue } from "cs2/api";
 import { useLocalization } from "cs2/l10n";
+import { Dropdown, DropdownItem, DropdownToggle, FloatingButton, Tooltip } from "cs2/ui";
 
 interface Movement {
     approach: number;
     exit: number;
     turn: number;
+    laneNumber: number;
 }
 
 interface AssignmentView extends Movement {
     movement: boolean;
     resolved: boolean;
     phase: number;
+    propIndex: number;
+    propVersion: number;
     x: number;
     y: number;
     z: number;
@@ -33,7 +37,17 @@ interface State {
 
 const stateBinding = bindValue<State | null>("TLA", "state", null);
 
+const toolbarSlot: CSSProperties = {
+    position: "relative",
+    alignSelf: "flex-start",
+    flexShrink: 0,
+};
+
 const panel: CSSProperties = {
+    position: "absolute",
+    top: "calc(100% + 6rem)",
+    left: 0,
+    zIndex: 1,
     background: "rgba(20, 24, 30, 0.95)",
     color: "#f2f4f7",
     borderRadius: 8,
@@ -75,13 +89,23 @@ export const TrafficLightPanel = () => {
         setOpen(false);
     };
     const confirming = clearRevision === state.revision;
-    const laneCounts = new Map<string, number>();
+    const laneName = (movement: Movement) => movement.laneNumber > 0
+        ? t("LANE_NAME").replace("{movement}", movementName(movement)).replace("{number}", String(movement.laneNumber))
+        : movementName(movement);
+    const movementLabels = state.movements.map(laneName);
 
     return (
-        <div>
-            <button style={button} aria-expanded={open} onClick={open ? close : () => setOpen(true)}>
-                {t("TOOL_NAME")}
-            </button>
+        <div style={toolbarSlot}>
+            <Tooltip tooltip={t("TOOL_NAME")}>
+                <FloatingButton
+                    src="Media/Game/Icons/TrafficLights.svg"
+                    tinted={false}
+                    selected={open}
+                    aria-label={t("TOOL_NAME")}
+                    aria-expanded={open}
+                    onSelect={open ? close : () => setOpen(true)}
+                />
+            </Tooltip>
             {open && (
                 <div style={panel}>
                     {state.canEdit ? (
@@ -94,25 +118,26 @@ export const TrafficLightPanel = () => {
                         <div style={{ marginTop: 8 }}>
                             <div>{t(!state.hasSelection ? "PICK_NODE" : state.movements.length ? "PICK_PROP" : "NO_MOVEMENTS")}</div>
                             {state.movements.length > 0 && (
-                                <label style={{ display: "block", marginTop: 6 }}>
-                                    {t("MOVEMENT")}
-                                    <select
-                                        style={{ display: "block", width: "100%", marginTop: 4, color: "#f2f4f7", background: "#29313b" }}
-                                        value={state.selected}
-                                        onChange={event => trigger("TLA", "selectMovement", Number(event.target.value))}
+                                <div style={{ marginTop: 6 }}>
+                                    <div>{t("MOVEMENT")}</div>
+                                    <Dropdown
+                                        alignment="left"
+                                        content={movementLabels.map((label, index) => (
+                                            <DropdownItem
+                                                key={index}
+                                                value={index}
+                                                selected={index === state.selected}
+                                                onChange={value => trigger("TLA", "selectMovement", value)}
+                                            >
+                                                {label}
+                                            </DropdownItem>
+                                        ))}
                                     >
-                                        {state.movements.map((movement, index) => {
-                                            const key = `${movement.approach}/${movement.exit}/${movement.turn}`;
-                                            const number = (laneCounts.get(key) ?? 0) + 1;
-                                            laneCounts.set(key, number);
-                                            return (
-                                                <option key={index} value={index}>
-                                                    {t("LANE_NAME").replace("{movement}", movementName(movement)).replace("{number}", String(number))}
-                                                </option>
-                                            );
-                                        })}
-                                    </select>
-                                </label>
+                                        <DropdownToggle aria-label={t("MOVEMENT")}>
+                                            {movementLabels[state.selected] ?? t("MOVEMENT")}
+                                        </DropdownToggle>
+                                    </Dropdown>
+                                </div>
                             )}
                             {state.hasSelection && (
                                 <button style={button} onClick={() => trigger("TLA", "clearSelection")}>
@@ -135,13 +160,23 @@ export const TrafficLightPanel = () => {
                         {state.assignments.map((assignment, index) => (
                             <div key={index} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                                 <div>
-                                    <div>{assignment.movement ? movementName(assignment) : t("LEGACY_PHASE").replace("{number}", String(assignment.phase))}</div>
+                                    <div>{assignment.movement ? laneName(assignment) : t("LEGACY_PHASE").replace("{number}", String(assignment.phase))}</div>
                                     <div>{`(${assignment.x.toFixed(1)}, ${assignment.y.toFixed(1)}, ${assignment.z.toFixed(1)})`}</div>
                                     {!assignment.resolved && <div>{t("UNRESOLVED")}</div>}
                                 </div>
-                                <button style={danger} onClick={() => trigger("TLA", "remove", index, state.revision)}>
-                                    {t("REMOVE")}
-                                </button>
+                                <div style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
+                                    {assignment.propIndex > 0 && (
+                                        <button style={button} onClick={() => trigger("camera", "focusEntity", {
+                                            index: assignment.propIndex,
+                                            version: assignment.propVersion,
+                                        })}>
+                                            {t("LOCATE_PROP")}
+                                        </button>
+                                    )}
+                                    <button style={danger} onClick={() => trigger("TLA", "remove", index, state.revision)}>
+                                        {t("REMOVE")}
+                                    </button>
+                                </div>
                             </div>
                         ))}
                     </div>

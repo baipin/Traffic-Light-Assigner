@@ -50,12 +50,14 @@ namespace TrafficLightAssigner.Systems
             if (assignments.Count == 0 || GameManager.instance.gameMode != GameMode.Game || GameManager.instance.isGameLoading)
                 return;
 
+            TrackPropPositions();
             float now = UnityEngine.Time.unscaledTime;
             if (_revision != AssignmentStore.Revision || now >= _nextResolve)
             {
                 Resolve(assignments);
                 _revision = AssignmentStore.Revision;
                 _nextResolve = now + 3f;
+                AssignmentStore.FlushPropPositions();
             }
 
             _handledProps.Clear();
@@ -64,7 +66,7 @@ namespace TrafficLightAssigner.Systems
                 var assignment = assignments[index];
                 var match = _matches[index];
                 if (!IsLive(match.Prop) || !IsLive(match.Node) || !EntityManager.HasComponent<TrafficLights>(match.Node)
-                    || !EntityManager.HasComponent<TrafficLight>(match.Prop) || !PropMatches(match.Prop, assignment)
+                    || !CanTrackProp(match.Prop)
                     || !NodeMatches(match.Node, assignment) || !TryGetState(match, assignment, out LightState state)
                     || !_handledProps.Add(match.Prop)) continue;
 
@@ -80,8 +82,23 @@ namespace TrafficLightAssigner.Systems
         }
 
         internal bool IsResolved(int index) => _revision == AssignmentStore.Revision && index < _matches.Length
-            && _matches[index].Prop != Entity.Null && _matches[index].Node != Entity.Null
-            && (!AssignmentStore.All[index].movement || _matches[index].Lane != Entity.Null);
+            && CanTrackProp(_matches[index].Prop) && IsLive(_matches[index].Node)
+            && (!AssignmentStore.All[index].movement || IsLive(_matches[index].Lane));
+
+        internal Entity GetLiveProp(Assignment assignment) => CanTrackProp(assignment.LiveProp)
+            ? assignment.LiveProp : Entity.Null;
+
+        internal void TrackPropPositions()
+        {
+            foreach (var assignment in AssignmentStore.All)
+            {
+                var prop = GetLiveProp(assignment);
+                if (prop == Entity.Null) continue;
+                var transform = EntityManager.GetComponentData<Transform>(prop);
+                AssignmentStore.TrackPropPosition(assignment, transform.m_Position,
+                    math.degrees(math.Euler(transform.m_Rotation).y));
+            }
+        }
 
         internal void Restore()
         {
@@ -113,6 +130,21 @@ namespace TrafficLightAssigner.Systems
             for (int index = 0; index < assignments.Count; index++)
             {
                 var assignment = assignments[index];
+                if (assignment.LiveProp == Entity.Null)
+                {
+                    Entity prop = Entity.Null;
+                    foreach (var candidate in props)
+                    {
+                        if (!PropMatches(candidate, assignment)) continue;
+                        if (prop != Entity.Null)
+                        {
+                            prop = Entity.Null;
+                            break;
+                        }
+                        prop = candidate;
+                    }
+                    assignment.LiveProp = prop;
+                }
                 Entity node = Entity.Null;
                 foreach (var candidate in nodes)
                 {
@@ -143,23 +175,23 @@ namespace TrafficLightAssigner.Systems
                     if (lane == Entity.Null) continue;
                 }
 
-                Entity prop = Entity.Null;
-                foreach (var candidate in props)
+                if (assignment.movement && LaneMovement.TryRead(EntityManager, lane, out var selected))
                 {
-                    if (!PropMatches(candidate, assignment)) continue;
-                    if (prop != Entity.Null)
-                    {
-                        prop = Entity.Null;
-                        break;
-                    }
-                    prop = candidate;
+                    int number = 1;
+                    foreach (var subLane in EntityManager.GetBuffer<SubLane>(node, true))
+                        if (LaneMovement.TryRead(EntityManager, subLane.m_SubLane, out var other)
+                            && other.SameDirection(selected) && LaneMovement.Compare(other, selected) < 0) number++;
+                    assignment.laneNumber = number;
                 }
-                _matches[index] = new Match { Node = node, Lane = lane, Prop = prop };
+                _matches[index] = new Match { Node = node, Lane = lane, Prop = GetLiveProp(assignment) };
             }
         }
 
         private bool IsLive(Entity entity) => EntityManager.Exists(entity)
             && !EntityManager.HasComponent<Deleted>(entity) && !EntityManager.HasComponent<Temp>(entity);
+
+        private bool CanTrackProp(Entity prop) => prop != Entity.Null && IsLive(prop)
+            && EntityManager.HasComponent<TrafficLight>(prop) && EntityManager.HasComponent<Transform>(prop);
 
         private bool NodeMatches(Entity node, Assignment assignment)
         {
@@ -218,7 +250,13 @@ namespace TrafficLightAssigner.Systems
     {
         protected override void OnUpdate()
         {
-            World.GetExistingSystemManaged<PropSignalMirrorSystem>()?.Restore();
+            var mirror = World.GetExistingSystemManaged<PropSignalMirrorSystem>();
+            mirror?.Restore();
+            if (World.GetExistingSystemManaged<UpdateSystem>().currentPhase == SystemUpdatePhase.Serialize)
+            {
+                mirror?.TrackPropPositions();
+                AssignmentStore.FlushPropPositions();
+            }
         }
     }
 }

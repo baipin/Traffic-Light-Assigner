@@ -29,6 +29,7 @@ namespace TrafficLightAssigner.Localization
                 { "TLA.LEGACY_HINT", "請確認舊指派屬於目前的城市再匯入。" },
                 { "TLA.STORAGE_UNAVAILABLE", "目前的城市進程無法使用指派儲存功能。" },
                 { "TLA.WRITE_FAILED", "無法更新指派檔案。" },
+                { "TLA.LOCATE_PROP", "定位燈具" },
                 { "TLA.UNRESOLVED", "找不到來源或燈具" },
                 { "TLA.BEARING_0", "北" },
                 { "TLA.BEARING_1", "東北" },

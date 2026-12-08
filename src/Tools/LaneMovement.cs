@@ -37,6 +37,20 @@ namespace TrafficLightAssigner.Tools
             return true;
         }
 
+        internal bool SameDirection(LaneMovement other) =>
+            Approach == other.Approach && Exit == other.Exit && Turn == other.Turn;
+
+        internal static int Compare(LaneMovement left, LaneMovement right)
+        {
+            int result = left.Approach.CompareTo(right.Approach);
+            if (result == 0) result = left.Turn.CompareTo(right.Turn);
+            if (result == 0) result = left.Exit.CompareTo(right.Exit);
+            if (result == 0) result = left.Curve.a.x.CompareTo(right.Curve.a.x);
+            if (result == 0) result = left.Curve.a.z.CompareTo(right.Curve.a.z);
+            if (result == 0) result = left.Curve.d.x.CompareTo(right.Curve.d.x);
+            return result == 0 ? left.Curve.d.z.CompareTo(right.Curve.d.z) : result;
+        }
+
         private static int Bearing(float2 direction)
         {
             return ((int)math.round(math.atan2(direction.x, direction.y) * (4f / math.PI)) + 8) % 8;

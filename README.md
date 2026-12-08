@@ -8,7 +8,7 @@ Traffic Light Assigner links a selected vehicle movement at a signalized interse
 2. Click a signalized intersection. Choose a movement by its incoming direction, turn and outgoing direction. The selected lane is highlighted, with a dot at its exit.
 3. Click a traffic light prop with working traffic light animations. The same prop can be assigned again to change its source.
 
-The panel lists assignments, including ones whose source lane or prop cannot be identified. Rebuilding a road or moving a prop can require a new assignment. Use **Remove** to restore a prop's normal display.
+The panel shows the movement and lane number for each assignment. Use **Locate light** to focus the camera on the prop, or **Remove** to restore its normal display. Moving or rotating the same prop keeps its assignment and updates its recorded position. Rebuilding the source road or replacing a prop can require a new assignment.
 
 ## Save compatibility
 

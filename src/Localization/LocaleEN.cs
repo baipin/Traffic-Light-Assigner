@@ -29,6 +29,7 @@ namespace TrafficLightAssigner.Localization
                 { "TLA.LEGACY_HINT", "Import the old assignments only if they belong to this city." },
                 { "TLA.STORAGE_UNAVAILABLE", "Assignment storage is unavailable in this playthrough." },
                 { "TLA.WRITE_FAILED", "The assignment file could not be updated." },
+                { "TLA.LOCATE_PROP", "Locate light" },
                 { "TLA.UNRESOLVED", "Source or prop unavailable" },
                 { "TLA.BEARING_0", "North" },
                 { "TLA.BEARING_1", "Northeast" },

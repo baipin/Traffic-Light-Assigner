@@ -17,18 +17,26 @@ namespace TrafficLightAssigner
         public const string ModId = "TrafficLightAssigner";
         public static readonly ILog Log = LogManager.GetLogger(ModId).SetShowsErrorsInUI(false);
 
-        private readonly (string Locale, IDictionarySource Source)[] _localizations =
-        {
-            ("en-US", new LocaleEN()),
-            ("zh-HANS", new LocaleZH_HANS()),
-            ("zh-HANT", new LocaleZH_HANT())
-        };
+        private (string Locale, IDictionarySource Source)[] _localizations;
+        private int _registeredLocaleCount;
 
         public void OnLoad(UpdateSystem updateSystem)
         {
             AssignmentStore.Initialize(ModId);
+
+            // The game creates IMod instances without running their constructors.
+            _localizations = new (string, IDictionarySource)[]
+            {
+                ("en-US", new LocaleEN()),
+                ("zh-HANS", new LocaleZH_HANS()),
+                ("zh-HANT", new LocaleZH_HANT())
+            };
             var localization = GameManager.instance.localizationManager;
-            foreach (var (locale, source) in _localizations) localization.AddSource(locale, source);
+            foreach (var (locale, source) in _localizations)
+            {
+                localization.AddSource(locale, source);
+                _registeredLocaleCount++;
+            }
 
             updateSystem.UpdateBefore<PropSignalMirrorSystem, ObjectInterpolateSystem>(SystemUpdatePhase.Rendering);
             updateSystem.UpdateAfter<RestoreTrafficLightSystem, ObjectInterpolateSystem>(SystemUpdatePhase.Rendering);
@@ -40,8 +48,21 @@ namespace TrafficLightAssigner
         public void OnDispose()
         {
             var localization = GameManager.instance?.localizationManager;
-            foreach (var (locale, source) in _localizations) localization?.RemoveSource(locale, source);
-            AssignmentStore.Unload();
+            try
+            {
+                while (_registeredLocaleCount > 0)
+                {
+                    var (locale, source) = _localizations[--_registeredLocaleCount];
+                    localization?.RemoveSource(locale, source);
+                }
+            }
+            finally
+            {
+                _localizations = null;
+                _registeredLocaleCount = 0;
+                AssignmentStore.FlushPropPositions();
+                AssignmentStore.Unload();
+            }
         }
     }
 }
