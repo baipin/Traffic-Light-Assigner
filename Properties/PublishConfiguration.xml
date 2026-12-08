@@ -43,7 +43,9 @@
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
 	<!--Screenshot, can be set multiple times-->
-	<Screenshot Value="" />
+	<Screenshot Value="Properties/Screenshots/1.jpg" />
+	<Screenshot Value="Properties/Screenshots/2.jpg" />
+	<Screenshot Value="Properties/Screenshots/3.jpg" />
 	<!--Tag, can be set multiple times-->
 	<Tag Value="Code Mod" />
 	<Tag Value="Roads" />
