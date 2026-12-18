@@ -5,18 +5,18 @@ Traffic Light Assigner links a selected vehicle movement at a signalized interse
 ## Assign a light
 
 1. Open **Traffic Light Assigner**, then select **Start assigning**.
-2. Click a signalized intersection. Choose a movement by its incoming direction, turn and outgoing direction. The selected lane is highlighted, with a dot at its exit.
+2. Click a signalized intersection. Click a highlighted vehicle lane or signalized crosswalk, or choose it from the dropdown. Crosswalk previews are purple. The selected lane or crosswalk is shown in blue.
 3. Click a traffic light prop with working traffic light animations. The same prop can be assigned again to change its source.
 
-The panel shows the movement and lane number for each assignment. Use **Locate light** to focus the camera on the prop, or **Remove** to restore its normal display. Moving or rotating the same prop keeps its assignment and updates its recorded position. Rebuilding the source road or replacing a prop can require a new assignment.
+The panel lists the lights assigned to the selected intersection. Use **Locate light** to focus the camera on the prop, or **Remove** to restore its normal display. New assignments use the game's saved entity references. Moving or rotating the same prop, and geometry updates that keep the same intersection and lane, preserve its assignment. Replacing a prop or rebuilding a road can create new entities and require reassignment.
 
 ## Save compatibility
 
-The mod stores assignments in `ModsData/TrafficLightAssigner/playthroughs/<playthrough-id>.json` under the game's user data directory. Different cities with the same name use different files. Saves of the same playthrough share a file, including earlier saves and autosaves. The sidecar is local to the computer.
+Each manual save and autosave keeps its own snapshot of the assignments. To clear them, open **Options → Traffic Light Assigner → Clear saved assignments**, then save the city again. Earlier saves keep their own data.
 
-The mod restores the original traffic light component after rendering and again before the game's serialization phase. It adds no save components or asset dependencies. A prop from another mod still requires its own asset. Save files created with older Traffic Light Assigner versions may already contain changed light-group masks.
+The mod restores the original traffic light component after rendering and again before the game's serialization phase. Assignments use a separate game system serialization block. The game skips the block when the mod is absent. The mod adds no ECS components or asset dependencies to the city. A prop from another mod still requires its own asset. Save files created with older Traffic Light Assigner versions may already contain changed light-group masks.
 
-If the panel offers a legacy import, verify the city before importing. Version 1 stored assignments by city name. Imported entries continue to follow their old phase number until replaced with a movement assignment. The original sidecar is kept.
+If an older save offers a legacy import, verify that the sidecar matches that save, then import and save again. Older versions shared sidecars by playthrough ID or city name. Legacy position-based assignments are converted to entity references when their original entities can be uniquely identified. Imported phase assignments continue to follow their old phase number. The original sidecar is kept.
 
 ## Build
 
@@ -29,5 +29,6 @@ The toolchain locates the game through `CSII_MANAGEDPATH`. Use `-p:CS2Path="path
 - Select different turns from one approach and compare the prop with each lane's signal, including yellow transitions.
 - Assign a standalone prop and an intersection-owned light, then remove each assignment and check that vanilla rendering resumes.
 - Save with the mod active, load with it disabled, and verify the original signal lights and road traffic.
-- Load two unrelated cities with the same name. Check the assignment list, then re-open one city in another save slot.
+- Save two versions of one city with different assignments, including an autosave, and load both to check their separate snapshots.
+- Clear assignments from Options, save, and reload. Check that the assignment list is empty.
 - Switch the game's language among English, Simplified Chinese and Traditional Chinese.

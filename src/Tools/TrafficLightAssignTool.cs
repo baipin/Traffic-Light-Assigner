@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
 using Game.Objects;
@@ -9,6 +10,7 @@ using TrafficLightAssigner.Data;
 using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
+using PedestrianLane = Game.Net.PedestrianLane;
 using SubLane = Game.Net.SubLane;
 using Transform = Game.Objects.Transform;
 
@@ -18,18 +20,17 @@ namespace TrafficLightAssigner.Tools
     {
         private readonly List<LaneMovement> _movements = new List<LaneMovement>();
         private OverlayRenderSystem _overlay;
-        private PrefabSystem _prefabs;
         private Entity _node;
 
         public override string toolID => "TrafficLightAssigner.Tool";
         internal IReadOnlyList<LaneMovement> Movements => _movements;
+        internal Entity SelectedNode => _node;
         internal bool HasSelection => _node != Entity.Null;
-        internal int SelectedMovement { get; private set; }
+        internal int SelectedMovement { get; private set; } = -1;
 
         protected override void OnCreate()
         {
             base.OnCreate();
-            _prefabs = World.GetOrCreateSystemManaged<PrefabSystem>();
             _overlay = World.GetOrCreateSystemManaged<OverlayRenderSystem>();
         }
 
@@ -50,8 +51,10 @@ namespace TrafficLightAssigner.Tools
         public override void InitializeRaycast()
         {
             base.InitializeRaycast();
-            m_ToolRaycastSystem.typeMask = HasSelection ? TypeMask.StaticObjects : TypeMask.Net;
+            m_ToolRaycastSystem.typeMask = TypeMask.Net;
+            if (HasSelection) m_ToolRaycastSystem.typeMask |= TypeMask.StaticObjects;
             m_ToolRaycastSystem.netLayerMask = Layer.Road | Layer.PublicTransportRoad;
+            if (HasSelection) m_ToolRaycastSystem.netLayerMask |= Layer.Pathway;
             m_ToolRaycastSystem.raycastFlags |= RaycastFlags.SubElements;
         }
 
@@ -74,21 +77,34 @@ namespace TrafficLightAssigner.Tools
 
             if (HasSelection)
             {
-                if (!IsIntersection(_node) ||
-                    (_movements.Count > 0 && !LaneMovement.TryRead(EntityManager, _movements[SelectedMovement].Entity, out _)))
+                if (!IsIntersection(_node))
                 {
                     ClearSelection();
                     return default;
                 }
 
+                if (SelectedMovement >= 0
+                    && !LaneMovement.TryRead(EntityManager, _movements[SelectedMovement].Entity, out _))
+                    SelectNode(_node);
+
                 if (cycle && _movements.Count > 0) SelectMovement((SelectedMovement + 1) % _movements.Count);
-                if (apply && GetRaycastResult(out Entity owner, out RaycastHit hit))
+
+                int hovered = -1;
+                if (GetRaycastResult(out Entity owner, out RaycastHit hit))
                 {
                     Entity prop = IsProp(hit.m_HitEntity) ? hit.m_HitEntity : owner;
-                    if (IsProp(prop) && _movements.Count > 0) Assign(prop);
+                    if (IsProp(prop))
+                    {
+                        if (apply && SelectedMovement >= 0) Assign(prop);
+                    }
+                    else if (IsNetworkHit(owner) || IsNetworkHit(hit.m_HitEntity))
+                    {
+                        hovered = PickMovement(hit);
+                        if (apply) SelectMovement(hovered);
+                    }
                 }
 
-                DrawMovement();
+                DrawMovements(hovered);
             }
             else if (apply && GetRaycastResult(out Entity owner, out RaycastHit hit))
             {
@@ -103,7 +119,7 @@ namespace TrafficLightAssigner.Tools
         {
             _node = Entity.Null;
             _movements.Clear();
-            SelectedMovement = 0;
+            SelectedMovement = -1;
         }
 
         internal void SelectMovement(int index)
@@ -128,6 +144,9 @@ namespace TrafficLightAssigner.Tools
             && EntityManager.HasComponent<TrafficLights>(entity) && EntityManager.HasBuffer<SubLane>(entity)
             && !EntityManager.HasComponent<Deleted>(entity) && !EntityManager.HasComponent<Temp>(entity);
 
+        private bool IsNetworkHit(Entity entity) => EntityManager.HasComponent<Node>(entity)
+            || EntityManager.HasComponent<Edge>(entity) || EntityManager.HasComponent<PedestrianLane>(entity);
+
         private bool IsProp(Entity entity) => EntityManager.HasComponent<TrafficLight>(entity)
             && EntityManager.HasComponent<Transform>(entity) && EntityManager.HasComponent<PrefabRef>(entity)
             && !EntityManager.HasComponent<Deleted>(entity) && !EntityManager.HasComponent<Temp>(entity);
@@ -136,6 +155,7 @@ namespace TrafficLightAssigner.Tools
 
         private void SelectNode(Entity node)
         {
+            ClearSelection();
             _node = node;
             foreach (var subLane in EntityManager.GetBuffer<SubLane>(node, true))
                 if (LaneMovement.TryRead(EntityManager, subLane.m_SubLane, out var movement)) _movements.Add(movement);
@@ -148,22 +168,14 @@ namespace TrafficLightAssigner.Tools
             var selected = _movements[SelectedMovement];
             if (!LaneMovement.TryRead(EntityManager, selected.Entity, out var movement)) return;
 
-            var prefab = EntityManager.GetComponentData<PrefabRef>(prop).m_Prefab;
-            if (!EntityManager.HasComponent<PrefabData>(prefab)) return;
-            string prefabName = _prefabs.GetPrefabName(prefab);
-            if (string.IsNullOrEmpty(prefabName)) return;
-            var transform = EntityManager.GetComponentData<Transform>(prop);
-            float3 node = NodePosition(_node);
             AssignmentStore.Assign(new Assignment
             {
                 movement = true,
-                nodeX = node.x, nodeY = node.y, nodeZ = node.z,
-                laneStart = movement.Curve.a, laneEnd = movement.Curve.d,
+                entityBound = true,
+                Node = _node,
+                Lane = movement.Entity,
+                Prop = prop,
                 approach = movement.Approach, exit = movement.Exit, turn = movement.Turn,
-                propX = transform.m_Position.x, propY = transform.m_Position.y, propZ = transform.m_Position.z,
-                propRotY = math.degrees(math.Euler(transform.m_Rotation).y),
-                propPrefab = prefabName,
-                LiveProp = prop,
                 laneNumber = LaneNumber(SelectedMovement)
             });
         }
@@ -175,15 +187,59 @@ namespace TrafficLightAssigner.Tools
             return number;
         }
 
-        private void DrawMovement()
+        private int PickMovement(RaycastHit hit)
+        {
+            const int samples = 16;
+            const float maxDistance = 2.5f;
+            int best = -1;
+            float bestDistance = maxDistance * maxDistance;
+
+            for (int i = 0; i < _movements.Count; i++)
+            {
+                if (_movements[i].Entity == hit.m_HitEntity) return i;
+                var curve = _movements[i].Curve;
+                float3 previous = curve.a;
+                for (int j = 1; j <= samples; j++)
+                {
+                    float3 next = MathUtils.Position(curve, (float)j / samples);
+                    float3 segment = next - previous;
+                    float t = math.saturate(math.dot(hit.m_HitPosition - previous, segment)
+                        / math.max(math.lengthsq(segment), 0.0001f));
+                    float distance = math.distancesq(hit.m_HitPosition, previous + segment * t);
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        best = i;
+                    }
+                    previous = next;
+                }
+            }
+
+            return best;
+        }
+
+        private void DrawMovements(int hovered)
         {
             if (_movements.Count == 0) return;
-            var curve = _movements[SelectedMovement].Curve;
             var buffer = _overlay.GetBuffer(out JobHandle dependencies);
             dependencies.Complete();
+
+            var preview = new UnityEngine.Color(0.25f, 0.68f, 0.85f, 0.45f);
+            var crossingPreview = new UnityEngine.Color(0.72f, 0.44f, 1f, 0.65f);
+            if (SelectedMovement < 0 || hovered >= 0)
+                for (int i = 0; i < _movements.Count; i++)
+                    if (i != SelectedMovement && i != hovered)
+                        buffer.DrawCurve(_movements[i].IsCrosswalk ? crossingPreview : preview, _movements[i].Curve, 0.18f);
+
+            if (hovered >= 0 && hovered != SelectedMovement)
+                buffer.DrawCurve(new UnityEngine.Color(1f, 0.8f, 0.28f, 0.95f), _movements[hovered].Curve, 0.4f);
+
+            if (SelectedMovement < 0) return;
+            var selected = _movements[SelectedMovement];
+            var curve = selected.Curve;
             var color = new UnityEngine.Color(0.15f, 0.82f, 1f, 0.95f);
             buffer.DrawCurve(color, curve, 0.5f);
-            buffer.DrawCircle(color, curve.d, 1f);
+            buffer.DrawCircle(color, selected.IsCrosswalk ? MathUtils.Position(curve, 0.5f) : curve.d, 1f);
         }
     }
 }

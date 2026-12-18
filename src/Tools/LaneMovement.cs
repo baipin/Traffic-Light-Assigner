@@ -9,30 +9,50 @@ namespace TrafficLightAssigner.Tools
 {
     internal struct LaneMovement
     {
+        // Stored in the existing movement field alongside the four vehicle turns.
+        internal const int Crosswalk = 4;
+
         internal Entity Entity;
         internal Bezier4x3 Curve;
         internal int Approach;
         internal int Exit;
         internal int Turn;
+        internal bool IsCrosswalk => Turn == Crosswalk;
 
         internal static bool TryRead(EntityManager manager, Entity lane, out LaneMovement movement)
         {
             movement = default;
-            if (!manager.HasComponent<LaneSignal>(lane) || !manager.HasComponent<CarLane>(lane)
-                || !manager.HasComponent<Curve>(lane) || manager.HasComponent<MasterLane>(lane)
+            if (!manager.HasComponent<LaneSignal>(lane) || !manager.HasComponent<Curve>(lane)
+                || manager.HasComponent<MasterLane>(lane)
                 || manager.HasComponent<SecondaryLane>(lane) || manager.HasComponent<Deleted>(lane)
                 || manager.HasComponent<Temp>(lane)) return false;
 
-            var flags = manager.GetComponentData<CarLane>(lane).m_Flags;
-            if ((flags & CarLaneFlags.Forbidden) != 0) return false;
+            int turn;
+            if (manager.HasComponent<PedestrianLane>(lane))
+            {
+                var flags = manager.GetComponentData<PedestrianLane>(lane).m_Flags;
+                if ((flags & PedestrianLaneFlags.Crosswalk) == 0) return false;
+                turn = Crosswalk;
+            }
+            else
+            {
+                if (!manager.HasComponent<CarLane>(lane)) return false;
+                var flags = manager.GetComponentData<CarLane>(lane).m_Flags;
+                if ((flags & CarLaneFlags.Forbidden) != 0) return false;
+                turn = TurnFromFlags(flags);
+            }
+
             var curve = manager.GetComponentData<Curve>(lane).m_Bezier;
+            int approach = Bearing(-MathUtils.StartTangent(curve).xz);
+            int exit = Bearing(MathUtils.EndTangent(curve).xz);
+            if (turn == Crosswalk && approach > exit) (approach, exit) = (exit, approach);
             movement = new LaneMovement
             {
                 Entity = lane,
                 Curve = curve,
-                Approach = Bearing(-MathUtils.StartTangent(curve).xz),
-                Exit = Bearing(MathUtils.EndTangent(curve).xz),
-                Turn = TurnFromFlags(flags)
+                Approach = approach,
+                Exit = exit,
+                Turn = turn
             };
             return true;
         }
@@ -42,7 +62,8 @@ namespace TrafficLightAssigner.Tools
 
         internal static int Compare(LaneMovement left, LaneMovement right)
         {
-            int result = left.Approach.CompareTo(right.Approach);
+            int result = left.IsCrosswalk.CompareTo(right.IsCrosswalk);
+            if (result == 0) result = left.Approach.CompareTo(right.Approach);
             if (result == 0) result = left.Turn.CompareTo(right.Turn);
             if (result == 0) result = left.Exit.CompareTo(right.Exit);
             if (result == 0) result = left.Curve.a.x.CompareTo(right.Curve.a.x);

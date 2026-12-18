@@ -8,15 +8,18 @@ interface Movement {
     approach: number;
     exit: number;
     turn: number;
+    crosswalk: boolean;
     laneNumber: number;
 }
 
 interface AssignmentView extends Movement {
+    index: number;
     movement: boolean;
     resolved: boolean;
     phase: number;
     propIndex: number;
     propVersion: number;
+    hasPosition: boolean;
     x: number;
     y: number;
     z: number;
@@ -25,7 +28,7 @@ interface AssignmentView extends Movement {
 interface State {
     ready: boolean;
     canEdit: boolean;
-    writeFailed: boolean;
+    importFailed: boolean;
     canImport: boolean;
     revision: number;
     active: boolean;
@@ -45,7 +48,8 @@ const toolbarSlot: CSSProperties = {
 
 const panel: CSSProperties = {
     position: "absolute",
-    top: "calc(100% + 6rem)",
+    top: "100%",
+    marginTop: "6rem",
     left: 0,
     zIndex: 1,
     background: "rgba(20, 24, 30, 0.95)",
@@ -74,7 +78,6 @@ export const TrafficLightPanel = () => {
     const state = useValue(stateBinding);
     const { translate } = useLocalization();
     const [open, setOpen] = useState(false);
-    const [clearRevision, setClearRevision] = useState<number | null>(null);
 
     if (!state?.ready) return null;
 
@@ -85,13 +88,21 @@ export const TrafficLightPanel = () => {
         .replace("{turn}", t(`TURN_${movement.turn}`));
     const close = () => {
         if (state.active) trigger("TLA", "toggleTool");
-        setClearRevision(null);
         setOpen(false);
     };
-    const confirming = clearRevision === state.revision;
-    const laneName = (movement: Movement) => movement.laneNumber > 0
-        ? t("LANE_NAME").replace("{movement}", movementName(movement)).replace("{number}", String(movement.laneNumber))
-        : movementName(movement);
+    const laneName = (movement: Movement) => {
+        if (movement.crosswalk) {
+            const name = t("CROSSWALK_NAME")
+                .replace("{from}", t(`BEARING_${movement.approach}`))
+                .replace("{to}", t(`BEARING_${movement.exit}`));
+            return movement.laneNumber > 0
+                ? t("CROSSWALK_NUMBER").replace("{crosswalk}", name).replace("{number}", String(movement.laneNumber))
+                : name;
+        }
+        return movement.laneNumber > 0
+            ? t("LANE_NAME").replace("{movement}", movementName(movement)).replace("{number}", String(movement.laneNumber))
+            : movementName(movement);
+    };
     const movementLabels = state.movements.map(laneName);
 
     return (
@@ -108,6 +119,10 @@ export const TrafficLightPanel = () => {
             </Tooltip>
             {open && (
                 <div style={panel}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <strong>{t("TOOL_NAME")}</strong>
+                        <button type="button" style={button} onClick={close}>{t("CLOSE")}</button>
+                    </div>
                     {state.canEdit ? (
                         <button style={button} onClick={() => trigger("TLA", "toggleTool")}>
                             {t(state.active ? "EXIT" : "START")}
@@ -116,7 +131,8 @@ export const TrafficLightPanel = () => {
 
                     {state.active && (
                         <div style={{ marginTop: 8 }}>
-                            <div>{t(!state.hasSelection ? "PICK_NODE" : state.movements.length ? "PICK_PROP" : "NO_MOVEMENTS")}</div>
+                            <div>{t(!state.hasSelection ? "PICK_NODE" : !state.movements.length
+                                ? "NO_MOVEMENTS" : state.selected < 0 ? "PICK_LANE" : "PICK_PROP")}</div>
                             {state.movements.length > 0 && (
                                 <div style={{ marginTop: 6 }}>
                                     <div>{t("MOVEMENT")}</div>
@@ -147,7 +163,7 @@ export const TrafficLightPanel = () => {
                         </div>
                     )}
 
-                    {state.writeFailed && <div role="alert" style={{ marginTop: 8 }}>{t("WRITE_FAILED")}</div>}
+                    {state.importFailed && <div role="alert" style={{ marginTop: 8 }}>{t("IMPORT_FAILED")}</div>}
                     {state.canImport && (
                         <div style={{ marginTop: 8 }}>
                             <div>{t("LEGACY_HINT")}</div>
@@ -155,13 +171,16 @@ export const TrafficLightPanel = () => {
                         </div>
                     )}
 
-                    <div style={{ maxHeight: 220, overflowY: "auto", marginTop: 10, borderTop: "1px solid #3a414c", paddingTop: 8 }}>
+                    {state.active && state.hasSelection && (
+                        <div style={{ maxHeight: 220, overflowY: "auto", marginTop: 10, borderTop: "1px solid #3a414c", paddingTop: 8 }}>
                         {state.assignments.length === 0 && <div>{t("EMPTY")}</div>}
-                        {state.assignments.map((assignment, index) => (
-                            <div key={index} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        {state.assignments.map(assignment => (
+                            <div key={assignment.index} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                                 <div>
                                     <div>{assignment.movement ? laneName(assignment) : t("LEGACY_PHASE").replace("{number}", String(assignment.phase))}</div>
-                                    <div>{`(${assignment.x.toFixed(1)}, ${assignment.y.toFixed(1)}, ${assignment.z.toFixed(1)})`}</div>
+                                    {assignment.hasPosition && (
+                                        <div>{`(${assignment.x.toFixed(1)}, ${assignment.y.toFixed(1)}, ${assignment.z.toFixed(1)})`}</div>
+                                    )}
                                     {!assignment.resolved && <div>{t("UNRESOLVED")}</div>}
                                 </div>
                                 <div style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
@@ -173,23 +192,12 @@ export const TrafficLightPanel = () => {
                                             {t("LOCATE_PROP")}
                                         </button>
                                     )}
-                                    <button style={danger} onClick={() => trigger("TLA", "remove", index, state.revision)}>
+                                    <button style={danger} onClick={() => trigger("TLA", "remove", assignment.index, state.revision)}>
                                         {t("REMOVE")}
                                     </button>
                                 </div>
                             </div>
                         ))}
-                    </div>
-
-                    {state.assignments.length > 0 && (
-                        <div style={{ marginTop: 8 }}>
-                            {confirming && <div role="status">{t("CONFIRM_CLEAR")}</div>}
-                            <button style={danger} onClick={() => {
-                                if (confirming) trigger("TLA", "clearAll", state.revision);
-                                setClearRevision(confirming ? null : state.revision);
-                            }}>
-                                {t("CLEAR_ALL")}
-                            </button>
                         </div>
                     )}
                 </div>

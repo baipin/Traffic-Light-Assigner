@@ -19,17 +19,18 @@ namespace TrafficLightAssigner
 
         private (string Locale, IDictionarySource Source)[] _localizations;
         private int _registeredLocaleCount;
+        private AssignmentSettings _settings;
 
         public void OnLoad(UpdateSystem updateSystem)
         {
-            AssignmentStore.Initialize(ModId);
+            _settings = new AssignmentSettings(this);
 
             // The game creates IMod instances without running their constructors.
             _localizations = new (string, IDictionarySource)[]
             {
-                ("en-US", new LocaleEN()),
-                ("zh-HANS", new LocaleZH_HANS()),
-                ("zh-HANT", new LocaleZH_HANT())
+                ("en-US", new LocaleEN(_settings)),
+                ("zh-HANS", new LocaleZH_HANS(_settings)),
+                ("zh-HANT", new LocaleZH_HANT(_settings))
             };
             var localization = GameManager.instance.localizationManager;
             foreach (var (locale, source) in _localizations)
@@ -38,6 +39,8 @@ namespace TrafficLightAssigner
                 _registeredLocaleCount++;
             }
 
+            _settings.RegisterInOptionsUI();
+            updateSystem.World.GetOrCreateSystemManaged<AssignmentSaveSystem>();
             updateSystem.UpdateBefore<PropSignalMirrorSystem, ObjectInterpolateSystem>(SystemUpdatePhase.Rendering);
             updateSystem.UpdateAfter<RestoreTrafficLightSystem, ObjectInterpolateSystem>(SystemUpdatePhase.Rendering);
             updateSystem.UpdateBefore<RestoreTrafficLightSystem>(SystemUpdatePhase.Serialize);
@@ -50,6 +53,7 @@ namespace TrafficLightAssigner
             var localization = GameManager.instance?.localizationManager;
             try
             {
+                _settings?.UnregisterInOptionsUI();
                 while (_registeredLocaleCount > 0)
                 {
                     var (locale, source) = _localizations[--_registeredLocaleCount];
@@ -60,7 +64,7 @@ namespace TrafficLightAssigner
             {
                 _localizations = null;
                 _registeredLocaleCount = 0;
-                AssignmentStore.FlushPropPositions();
+                _settings = null;
                 AssignmentStore.Unload();
             }
         }

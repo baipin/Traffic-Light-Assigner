@@ -6,6 +6,9 @@ using Game.PSI;
 using Game.SceneFlow;
 using Game.Tools;
 using Game.UI;
+using Unity.Entities;
+using Unity.Mathematics;
+using PropTransform = Game.Objects.Transform;
 using TrafficLightAssigner.Data;
 using TrafficLightAssigner.Systems;
 using TrafficLightAssigner.Tools;
@@ -32,14 +35,16 @@ namespace TrafficLightAssigner.UI
             AddUpdateBinding(new RawValueBinding(Group, "state", WriteState));
             AddBinding(new TriggerBinding(Group, "toggleTool", () =>
             {
-                if (_cityLoaded && AssignmentStore.CanEdit)
-                    _tools.activeTool = _tools.activeTool == _tool ? (ToolBaseSystem)_defaultTool : _tool;
+                if (_tools.activeTool == _tool)
+                    _tools.activeTool = _defaultTool;
+                else if (_cityLoaded && AssignmentStore.CanEdit)
+                    _tools.activeTool = _tool;
             }));
             AddBinding(new TriggerBinding(Group, "clearSelection", _tool.ClearSelection));
             AddBinding(new TriggerBinding<int>(Group, "selectMovement", _tool.SelectMovement, ValueReaders.Create<int>()));
-            AddBinding(new TriggerBinding<int>(Group, "clearAll", AssignmentStore.Clear, ValueReaders.Create<int>()));
             AddBinding(new TriggerBinding(Group, "importLegacy", AssignmentStore.ImportLegacy));
-            AddBinding(new TriggerBinding<int, int>(Group, "remove", AssignmentStore.RemoveAt,
+            AddBinding(new TriggerBinding<int, int>(Group, "remove",
+                (index, revision) => AssignmentStore.RemoveAt(index, revision, _tool.SelectedNode),
                 ValueReaders.Create<int>(), ValueReaders.Create<int>()));
         }
 
@@ -49,8 +54,6 @@ namespace TrafficLightAssigner.UI
         {
             base.OnGamePreload(purpose, mode);
             _mirror.Restore();
-            _mirror.TrackPropPositions();
-            AssignmentStore.FlushPropPositions();
             _cityLoaded = false;
             AssignmentStore.Unload();
             _tool.ClearSelection();
@@ -61,7 +64,7 @@ namespace TrafficLightAssigner.UI
         {
             if (mode != GameMode.Game) return;
             var city = World.GetOrCreateSystemManaged<CityConfigurationSystem>();
-            AssignmentStore.Load(Telemetry.GetCurrentSession(), city.cityName);
+            AssignmentStore.OpenCity(Telemetry.GetCurrentSession(), city.cityName);
             _cityLoaded = true;
         }
 
@@ -70,7 +73,7 @@ namespace TrafficLightAssigner.UI
             writer.TypeBegin("TLA.State");
             writer.PropertyName("ready"); writer.Write(_cityLoaded);
             writer.PropertyName("canEdit"); writer.Write(AssignmentStore.CanEdit);
-            writer.PropertyName("writeFailed"); writer.Write(AssignmentStore.WriteFailed);
+            writer.PropertyName("importFailed"); writer.Write(AssignmentStore.ImportFailed);
             writer.PropertyName("canImport"); writer.Write(AssignmentStore.CanImportLegacy);
             writer.PropertyName("revision"); writer.Write(AssignmentStore.Revision);
             writer.PropertyName("active"); writer.Write(_tools.activeTool == _tool);
@@ -86,31 +89,45 @@ namespace TrafficLightAssigner.UI
                 writer.PropertyName("approach"); writer.Write(movement.Approach);
                 writer.PropertyName("exit"); writer.Write(movement.Exit);
                 writer.PropertyName("turn"); writer.Write(movement.Turn);
+                writer.PropertyName("crosswalk"); writer.Write(movement.IsCrosswalk);
                 writer.PropertyName("laneNumber"); writer.Write(_tool.LaneNumber(i));
                 writer.TypeEnd();
             }
             writer.ArrayEnd();
 
             var assignments = AssignmentStore.All;
+            Entity node = _tools.activeTool == _tool ? _tool.SelectedNode : Entity.Null;
+            uint count = 0;
+            if (node != Entity.Null)
+                foreach (var assignment in assignments)
+                    if (assignment.Node == node) count++;
+
             writer.PropertyName("assignments");
-            writer.ArrayBegin((uint)assignments.Count);
-            for (int i = 0; i < assignments.Count; i++)
+            writer.ArrayBegin(count);
+            for (int i = 0; node != Entity.Null && i < assignments.Count; i++)
             {
                 var assignment = assignments[i];
+                if (assignment.Node != node) continue;
+
+                var prop = _mirror.GetLiveProp(assignment);
+                bool hasPosition = prop != Entity.Null && EntityManager.HasComponent<PropTransform>(prop);
+                float3 position = hasPosition ? EntityManager.GetComponentData<PropTransform>(prop).m_Position : default;
                 writer.TypeBegin("TLA.Assignment");
+                writer.PropertyName("index"); writer.Write(i);
                 writer.PropertyName("movement"); writer.Write(assignment.movement);
-                writer.PropertyName("resolved"); writer.Write(_mirror.IsResolved(i));
+                writer.PropertyName("resolved"); writer.Write(_mirror.IsResolved(assignment, prop));
                 writer.PropertyName("approach"); writer.Write(assignment.approach);
                 writer.PropertyName("exit"); writer.Write(assignment.exit);
                 writer.PropertyName("turn"); writer.Write(assignment.turn);
+                writer.PropertyName("crosswalk"); writer.Write(assignment.IsCrosswalk);
                 writer.PropertyName("phase"); writer.Write(assignment.phaseIndex + 1);
                 writer.PropertyName("laneNumber"); writer.Write(assignment.laneNumber);
-                var prop = _mirror.GetLiveProp(assignment);
                 writer.PropertyName("propIndex"); writer.Write(prop.Index);
                 writer.PropertyName("propVersion"); writer.Write(prop.Version);
-                writer.PropertyName("x"); writer.Write(assignment.propX);
-                writer.PropertyName("y"); writer.Write(assignment.propY);
-                writer.PropertyName("z"); writer.Write(assignment.propZ);
+                writer.PropertyName("hasPosition"); writer.Write(hasPosition);
+                writer.PropertyName("x"); writer.Write(position.x);
+                writer.PropertyName("y"); writer.Write(position.y);
+                writer.PropertyName("z"); writer.Write(position.z);
                 writer.TypeEnd();
             }
             writer.ArrayEnd();
