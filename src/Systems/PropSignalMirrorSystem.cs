@@ -13,6 +13,7 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
 using PedestrianLane = Game.Net.PedestrianLane;
+using SignalPhase = Game.Net.TrafficLightState;
 using SubLane = Game.Net.SubLane;
 using LightState = Game.Objects.TrafficLightState;
 using Transform = Game.Objects.Transform;
@@ -254,14 +255,15 @@ namespace TrafficLightAssigner.Systems
                     return true;
                 }
 
-                state = signal.m_Signal switch
-                {
-                    LaneSignalType.Go => LightState.Green,
-                    LaneSignalType.SafeStop => LightState.Yellow,
-                    LaneSignalType.Yield => LightState.Red | LightState.Yellow,
-                    LaneSignalType.Stop => LightState.Red,
-                    _ => LightState.None
-                };
+                state = signal.m_Signal == LaneSignalType.Yield
+                    ? GetYieldDisplay(signal.m_GroupMask, EntityManager.GetComponentData<TrafficLights>(assignment.Node))
+                    : signal.m_Signal switch
+                    {
+                        LaneSignalType.Go => LightState.Green,
+                        LaneSignalType.SafeStop => LightState.Yellow,
+                        LaneSignalType.Stop => LightState.Red,
+                        _ => LightState.None
+                    };
                 return true;
             }
 
@@ -273,6 +275,20 @@ namespace TrafficLightAssigner.Systems
             TrafficLightSystem.UpdateTrafficLightState(lights, ref phase);
             state = (LightState)((ushort)phase.m_State & 0xf);
             return true;
+        }
+
+        private static LightState GetYieldDisplay(ushort laneGroups, TrafficLights lights)
+        {
+            // Yield can be a steady permissive green at intersections with custom phases.
+            // Only show red-yellow when this lane is opening for the next group.
+            if (lights.m_State != SignalPhase.Beginning || lights.m_NextSignalGroup == 0)
+                return LightState.Green;
+
+            int next = 1 << (lights.m_NextSignalGroup - 1);
+            int current = lights.m_CurrentSignalGroup == 0 ? 0 : 1 << (lights.m_CurrentSignalGroup - 1);
+            int all = (1 << math.min(16, lights.m_SignalGroupCount)) - 1;
+            bool staysOpen = (laneGroups & current) != 0 || (all != 0 && (laneGroups & all) == all);
+            return (laneGroups & next) != 0 && !staysOpen ? LightState.Red | LightState.Yellow : LightState.Green;
         }
     }
 

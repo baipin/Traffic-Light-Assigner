@@ -51,15 +51,15 @@ AI 輔助製作：此模組主要透過 AI 輔助設計，但我已進行詳細�
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/baipin-traffic-light-assigner.1954298/" />
 	<!--Version of the mod-->
-	<ModVersion Value="0.1.9" />
+	<ModVersion Value="0.1.10" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-## V 0.1.9
-- Add support for pedestrian traffic lights.
+## V 0.1.10
+- Fixed a bug where the "Yield" phase of a traffic light was displayed as both red and yellow illuminated simultaneously.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "twitter", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme", "bluesky"-->
 	<ExternalLink Type="github" Url="https://github.com/baipin/Traffic-Light-Assigner" />
